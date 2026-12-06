@@ -154,7 +154,18 @@ function RootComponent() {
           </div>
           {showTabs && <TabBar />}
         </div>
-        <Toaster position="top-center" dir="rtl" />
+        <Toaster
+          position="top-center"
+          dir="rtl"
+          duration={2200}
+          visibleToasts={1}
+          toastOptions={{
+            classNames: {
+              toast:
+                "justify-center rounded-full! border-0! bg-primary! px-5! py-3! text-[15px]! font-bold! text-primary-foreground! shadow-float!",
+            },
+          }}
+        />
       </AppProvider>
     </QueryClientProvider>
   );

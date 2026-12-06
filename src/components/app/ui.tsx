@@ -70,7 +70,7 @@ export function Chip({ className, type = "button", ...props }: ButtonHTMLAttribu
   );
 }
 
-export function ScreenHeader({ title, backTo, children }: { title: string; backTo: LinkProps["to"]; children?: ReactNode }) {
+export function ScreenHeader({ title, backTo, children }: { title: string; backTo: NonNullable<LinkProps["to"]>; children?: ReactNode }) {
   return (
     <header className="flex items-center gap-3 pt-6">
       <h1 className="min-w-0 flex-1 text-[26px] font-bold leading-tight">{title}</h1>
@@ -140,7 +140,7 @@ export function StickyFooter({ children }: { children: ReactNode }) {
   );
 }
 
-export function EmptyState({ text, to, cta }: { text: string; to: LinkProps["to"]; cta: string }) {
+export function EmptyState({ text, to, cta }: { text: string; to: NonNullable<LinkProps["to"]>; cta: string }) {
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center gap-5 px-8 text-center">
       <p className="text-lg font-medium text-muted-foreground">{text}</p>

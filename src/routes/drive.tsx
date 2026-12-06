@@ -1,0 +1,108 @@
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { ArrowLeft, Check, LogOut, Map as MapIcon, Navigation } from "lucide-react";
+import { toast } from "sonner";
+
+import { MapArt, routePoints } from "@/components/app/map-art";
+import { Btn, btnClass, EmptyState, IconBtn } from "@/components/app/ui";
+import { minutesWord, sar, toAr } from "@/lib/format";
+import { CATS } from "@/lib/planner";
+import { seo } from "@/lib/seo";
+import { cn } from "@/lib/utils";
+import { useApp } from "@/state/app-store";
+
+export const Route = createFileRoute("/drive")({
+  head: () => seo("في الطريق", "اتجاهات مشوارك محطة محطة."),
+  component: Drive,
+});
+
+const TURNS = [
+  { title: "بعد ٣٠٠ م لف يمين", road: "على طريق الملك فهد" },
+  { title: "بعد ٥٠٠ م لف يسار", road: "على طريق أنس بن مالك" },
+  { title: "بعد ٢٠٠ م كمّل سيدا", road: "على طريق الملك سلمان" },
+];
+
+function Drive() {
+  const { stops, tripIndex, setTripIndex } = useApp();
+  const navigate = useNavigate();
+  if (!stops || tripIndex === null) {
+    return <EmptyState text="ما عندك مشوار شغّال." to="/new" cta="دبّر مشوار جديد" />;
+  }
+  const index = Math.min(tripIndex, stops.length - 1);
+  const stop = stops[index];
+  const turn = TURNS[index % TURNS.length];
+  if (!stop || !turn) return null;
+  const last = index === stops.length - 1;
+
+  const leave = () => {
+    toast("طلعت من المشوار، خطتك محفوظة");
+    navigate({ to: "/today" });
+  };
+
+  return (
+    <main className="relative flex h-dvh flex-col overflow-hidden bg-map">
+      <MapArt h={860} points={routePoints(stops.map((s) => s.cat), "tall")} solidUntil={index + 1} active={index + 1} fill className="absolute inset-0" />
+
+      <div className="relative z-10 m-4 flex items-center gap-3 rounded-[22px] bg-card p-3 shadow-float">
+        <span className="grid size-11 shrink-0 place-items-center rounded-[14px] bg-lime-light">
+          <Navigation className="size-5" aria-hidden />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="text-[17px] font-bold">{turn.title}</div>
+          <div className="text-xs text-muted-foreground">{turn.road}</div>
+        </div>
+        <IconBtn label="اطلع من المشوار" className="bg-soft" onClick={leave}>
+          <LogOut className="size-5" />
+        </IconBtn>
+      </div>
+
+      <section className="relative z-10 mt-auto rounded-t-[28px] bg-background px-5 pb-4 pt-5">
+        <div className="flex gap-1.5" aria-hidden>
+          {stops.map((s, i) => (
+            <span key={s.stopId} className={cn("h-1.5 flex-1 rounded-full", i <= index ? "bg-lime" : "bg-border")} />
+          ))}
+        </div>
+        <p className="mt-3 text-xs text-muted-foreground">
+          المحطة {toAr(index + 1)} من {toAr(stops.length)} · {CATS[stop.cat].short}
+        </p>
+        <div className="mt-1 flex items-center gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-full bg-lime font-bold">{toAr(index + 1)}</span>
+          <div className="min-w-0">
+            <h1 className="truncate text-xl font-bold">{stop.name}</h1>
+            <p className="text-xs text-muted-foreground">
+              {sar(stop.price)} · {minutesWord(stop.drive)} وتوصل
+            </p>
+          </div>
+        </div>
+        <div className="mt-4 space-y-2">
+          <Btn
+            onClick={() => {
+              if (last) navigate({ to: "/done" });
+              else setTripIndex(index + 1);
+            }}
+          >
+            {last ? (
+              <>
+                وصلت، خلّصت مشاويري <Check className="size-5" aria-hidden />
+              </>
+            ) : (
+              <>
+                وصلت، المحطة اللي بعدها <ArrowLeft className="size-5" aria-hidden />
+              </>
+            )}
+          </Btn>
+          <a
+            href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${stop.name} الرياض`)}`}
+            target="_blank"
+            rel="noreferrer"
+            className={btnClass("secondary", "font-medium")}
+          >
+            <MapIcon className="size-5" aria-hidden /> افتح هالمحطة في قوقل ماب
+          </a>
+          <button type="button" className="h-11 w-full text-[15px] font-bold" onClick={leave}>
+            اطلع من المشوار
+          </button>
+        </div>
+      </section>
+    </main>
+  );
+}

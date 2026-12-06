@@ -10,14 +10,35 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AccountRouteImport } from './routes/account'
+import { Route as DoneRouteImport } from './routes/done'
+import { Route as DriveRouteImport } from './routes/drive'
 import { Route as HomeRouteImport } from './routes/home'
 import { Route as NewRouteImport } from './routes/new'
+import { Route as PlanRouteImport } from './routes/plan'
 import { Route as PlanningRouteImport } from './routes/planning'
 import { Route as ReviewRouteImport } from './routes/review'
+import { Route as TodayRouteImport } from './routes/today'
+import { Route as TripsRouteImport } from './routes/trips'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AccountRoute = AccountRouteImport.update({
+  id: '/account',
+  path: '/account',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DoneRoute = DoneRouteImport.update({
+  id: '/done',
+  path: '/done',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DriveRoute = DriveRouteImport.update({
+  id: '/drive',
+  path: '/drive',
   getParentRoute: () => rootRouteImport,
 } as any)
 const HomeRoute = HomeRouteImport.update({
@@ -30,6 +51,11 @@ const NewRoute = NewRouteImport.update({
   path: '/new',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PlanRoute = PlanRouteImport.update({
+  id: '/plan',
+  path: '/plan',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PlanningRoute = PlanningRouteImport.update({
   id: '/planning',
   path: '/planning',
@@ -40,43 +66,111 @@ const ReviewRoute = ReviewRouteImport.update({
   path: '/review',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TodayRoute = TodayRouteImport.update({
+  id: '/today',
+  path: '/today',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TripsRoute = TripsRouteImport.update({
+  id: '/trips',
+  path: '/trips',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/account': typeof AccountRoute
+  '/done': typeof DoneRoute
+  '/drive': typeof DriveRoute
   '/home': typeof HomeRoute
   '/new': typeof NewRoute
+  '/plan': typeof PlanRoute
   '/planning': typeof PlanningRoute
   '/review': typeof ReviewRoute
+  '/today': typeof TodayRoute
+  '/trips': typeof TripsRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/account': typeof AccountRoute
+  '/done': typeof DoneRoute
+  '/drive': typeof DriveRoute
   '/home': typeof HomeRoute
   '/new': typeof NewRoute
+  '/plan': typeof PlanRoute
   '/planning': typeof PlanningRoute
   '/review': typeof ReviewRoute
+  '/today': typeof TodayRoute
+  '/trips': typeof TripsRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/account': typeof AccountRoute
+  '/done': typeof DoneRoute
+  '/drive': typeof DriveRoute
   '/home': typeof HomeRoute
   '/new': typeof NewRoute
+  '/plan': typeof PlanRoute
   '/planning': typeof PlanningRoute
   '/review': typeof ReviewRoute
+  '/today': typeof TodayRoute
+  '/trips': typeof TripsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/home' | '/new' | '/planning' | '/review'
+  fullPaths:
+    | '/'
+    | '/account'
+    | '/done'
+    | '/drive'
+    | '/home'
+    | '/new'
+    | '/plan'
+    | '/planning'
+    | '/review'
+    | '/today'
+    | '/trips'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/home' | '/new' | '/planning' | '/review'
-  id: '__root__' | '/' | '/home' | '/new' | '/planning' | '/review'
+  to:
+    | '/'
+    | '/account'
+    | '/done'
+    | '/drive'
+    | '/home'
+    | '/new'
+    | '/plan'
+    | '/planning'
+    | '/review'
+    | '/today'
+    | '/trips'
+  id:
+    | '__root__'
+    | '/'
+    | '/account'
+    | '/done'
+    | '/drive'
+    | '/home'
+    | '/new'
+    | '/plan'
+    | '/planning'
+    | '/review'
+    | '/today'
+    | '/trips'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AccountRoute: typeof AccountRoute
+  DoneRoute: typeof DoneRoute
+  DriveRoute: typeof DriveRoute
   HomeRoute: typeof HomeRoute
   NewRoute: typeof NewRoute
+  PlanRoute: typeof PlanRoute
   PlanningRoute: typeof PlanningRoute
   ReviewRoute: typeof ReviewRoute
+  TodayRoute: typeof TodayRoute
+  TripsRoute: typeof TripsRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -86,6 +180,27 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/account': {
+      id: '/account'
+      path: '/account'
+      fullPath: '/account'
+      preLoaderRoute: typeof AccountRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/done': {
+      id: '/done'
+      path: '/done'
+      fullPath: '/done'
+      preLoaderRoute: typeof DoneRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/drive': {
+      id: '/drive'
+      path: '/drive'
+      fullPath: '/drive'
+      preLoaderRoute: typeof DriveRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/home': {
@@ -102,6 +217,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof NewRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/plan': {
+      id: '/plan'
+      path: '/plan'
+      fullPath: '/plan'
+      preLoaderRoute: typeof PlanRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/planning': {
       id: '/planning'
       path: '/planning'
@@ -116,15 +238,35 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ReviewRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/today': {
+      id: '/today'
+      path: '/today'
+      fullPath: '/today'
+      preLoaderRoute: typeof TodayRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/trips': {
+      id: '/trips'
+      path: '/trips'
+      fullPath: '/trips'
+      preLoaderRoute: typeof TripsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AccountRoute: AccountRoute,
+  DoneRoute: DoneRoute,
+  DriveRoute: DriveRoute,
   HomeRoute: HomeRoute,
   NewRoute: NewRoute,
+  PlanRoute: PlanRoute,
   PlanningRoute: PlanningRoute,
   ReviewRoute: ReviewRoute,
+  TodayRoute: TodayRoute,
+  TripsRoute: TripsRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

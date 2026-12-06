@@ -23,9 +23,9 @@ export const Route = createFileRoute("/")({
 
 const POINTS: MapPoint[] = [
   { x: 70, y: 150 },
-  { x: 325, y: 205 },
-  { x: 150, y: 262 },
-  { x: 318, y: 345 },
+  { x: 325, y: 205, cat: "gift" },
+  { x: 150, y: 262, cat: "coffee" },
+  { x: 318, y: 345, cat: "market" },
 ];
 
 const LABELS = [
