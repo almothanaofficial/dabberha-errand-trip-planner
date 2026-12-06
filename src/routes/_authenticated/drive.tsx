@@ -5,9 +5,8 @@ import { toast } from "sonner";
 
 import { TripMap } from "@/components/app/trip-map";
 import { Btn, btnClass, EmptyState, IconBtn, Loading } from "@/components/app/ui";
-import { arriveAt, currentTripQuery, useRun } from "@/lib/db";
+import { arriveAt, currentTripQuery, stopItems, useRun } from "@/lib/db";
 import { minutesWord, num, sar, toAr } from "@/lib/format";
-import { asCat, CATS } from "@/lib/planner";
 import { stopMapsUrl, tripMapsUrl } from "@/lib/route-plan";
 import { seo } from "@/lib/seo";
 import { cn } from "@/lib/utils";
@@ -60,7 +59,7 @@ function Drive() {
           ))}
         </div>
         <p className="mt-3 text-xs text-muted-foreground">
-          المحطة {toAr(index + 1)} من {toAr(stops.length)} · {CATS[asCat(stop.category)].short}
+          المحطة {toAr(index + 1)} من {toAr(stops.length)} · {stopItems(trip, stop)}
         </p>
         <div className="mt-1 flex items-center gap-3">
           <span className="grid size-10 shrink-0 place-items-center rounded-full bg-lime font-bold">{toAr(index + 1)}</span>

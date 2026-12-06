@@ -4,7 +4,7 @@ import { toast } from "sonner";
 
 import { supabase } from "@/integrations/supabase/client";
 import type { Json, Tables } from "@/integrations/supabase/types";
-import type { Catalog, Group, Item, LatLng, Priority } from "@/lib/planner";
+import { asCat, CATS, type Cat, type Catalog, type Group, type Item, type LatLng, type Priority } from "@/lib/planner";
 import type { PlanResult, SavedPlan } from "@/lib/route-plan";
 
 export type Profile = Tables<"profiles">;
@@ -122,6 +122,16 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 /** What was found and measured for a trip, kept so edits re-order it without new Maps calls. */
 export const planOf = (trip: { plan: Json | null }): SavedPlan | null =>
   trip.plan && typeof trip.plan === "object" && !Array.isArray(trip.plan) ? (trip.plan as unknown as SavedPlan) : null;
+
+const groupsAt = (trip: Trip, stop: TripStop): Group[] => planOf(trip)?.groups.filter((g) => stop.covers.includes(g.key)) ?? [];
+/** Every kind of errand one stop serves; a place used for two items has two. */
+export const stopCats = (trip: Trip, stop: TripStop): Cat[] => {
+  const cats = [...new Set(groupsAt(trip, stop).map((g) => g.cat))];
+  return cats.length > 0 ? cats : [asCat(stop.category)];
+};
+/** The items one stop is for, all of them when it serves two errands. */
+export const stopItems = (trip: Trip, stop: TripStop): string =>
+  groupsAt(trip, stop).flatMap((g) => g.labels).join("، ") || CATS[asCat(stop.category)].short;
 
 const totalsRow = (r: PlanResult) => ({
   est_cost_sar: round2(r.cost),

@@ -287,6 +287,8 @@ describe("real places", () => {
     expect(fitsActivity(bowling, "Padel Club", ["sports_club"])).toBe(false);
     expect(activityFor("قهوة")).toBeNull();
     expect(items("أبي ألعب بلياردو").map((i) => i.cat)).toEqual(["entertainment"]);
+    const loose = { category: "other", label: "محل ثاني", items: ["بولينج"], brand: null, max_price: null, place_hint: null };
+    expect(itemsFromGroups([loose], catalog.products).items.map((i) => i.cat)).toEqual(["entertainment"]);
   });
 });
 

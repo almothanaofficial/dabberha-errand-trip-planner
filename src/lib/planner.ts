@@ -156,13 +156,16 @@ export interface Understood {
   time_open: boolean;
 }
 
+const ACTIVITY_WORDS = /بلياردو|سنوكر|بولي?ن[جق]/;
+
 /** Turns the understood groups into items; every item the user wrote is kept. */
 export function itemsFromGroups(groups: AiGroup[], products: ProductRow[]): { items: Item[]; marketOpen: boolean } {
   const items: Item[] = [];
   let marketOpen = false;
   for (const g of groups) {
-    const cat = asCat(g.category);
     const names = g.items.map((n) => n.trim()).filter(Boolean);
+    // An activity is always "ترفيه", even when it came back as a shop of no kind.
+    const cat = asCat(g.category) === "other" && [g.label, ...names].some((n) => ACTIVITY_WORDS.test(n)) ? "entertainment" : asCat(g.category);
     if (cat === "supermarket") marketOpen = true;
     if (names.length === 0 && cat !== "supermarket" && g.label.trim()) names.push(g.label.trim());
     for (const name of names) {

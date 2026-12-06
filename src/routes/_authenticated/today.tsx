@@ -3,7 +3,7 @@ import { createFileRoute, Link, Navigate } from "@tanstack/react-router";
 import { ArrowLeft, Check, Plus } from "lucide-react";
 
 import { btnClass, Card, CatIcon, Loading } from "@/components/app/ui";
-import { currentTripQuery } from "@/lib/db";
+import { currentTripQuery, stopCats, stopItems } from "@/lib/db";
 import { minutesWord, num, sar, stopsWord, toAr } from "@/lib/format";
 import { asCat, CATS } from "@/lib/planner";
 import { seo } from "@/lib/seo";
@@ -30,7 +30,7 @@ function Today() {
       <div>
         <h1 className="text-[26px] font-bold">مشوارك اليوم</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          {stopsWord(stops.length)} · {stops.map((s) => CATS[asCat(s.category)].short).join("، ")}
+          {stopsWord(stops.length)} · {[...new Set(stops.flatMap((s) => stopCats(trip, s)))].map((c) => CATS[c].short).join("، ")}
         </p>
       </div>
 
@@ -69,7 +69,7 @@ function Today() {
                 <div className="min-w-0 flex-1">
                   <div className={cn("truncate font-bold", state === "done" && "text-muted-foreground line-through")}>{s.name}</div>
                   <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                    <CatIcon cat={asCat(s.category)} className="size-3" /> {CATS[asCat(s.category)].short} · {sar(s.est_cost_sar)}
+                    <CatIcon cat={asCat(s.category)} className="size-3" /> {stopItems(trip, s)} · {sar(s.est_cost_sar)}
                   </div>
                 </div>
                 <span
