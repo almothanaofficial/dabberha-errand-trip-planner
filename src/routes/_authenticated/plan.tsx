@@ -211,13 +211,22 @@ function PlanScreen() {
           <div className="text-xl font-bold">{dur(trip.total_minutes)}</div>
           <div className="mt-0.5 text-[11px] text-muted-foreground">المدة كلها</div>
         </div>
-        <div>
-          <div className="text-xl font-bold" dir="ltr">
-            {check.remainingBudget < 0 ? "−" : ""}
-            <span dir="rtl">{sar(Math.abs(check.remainingBudget))}</span>
+        {check.openBudget ? (
+          <div>
+            <div className="text-xl font-bold">مفتوحة</div>
+            <div className="mt-0.5 text-[11px] text-muted-foreground">ميزانيتك</div>
           </div>
-          <div className="mt-0.5 text-[11px] text-muted-foreground">الباقي من ميزانيتك</div>
-        </div>
+        ) : check.overBudget ? (
+          <div>
+            <div className="text-[15px] font-bold leading-7 text-destructive">تجاوزت بـ {sar(-check.remainingBudget)}</div>
+            <div className="mt-0.5 text-[11px] text-muted-foreground">فوق ميزانيتك</div>
+          </div>
+        ) : (
+          <div>
+            <div className="text-xl font-bold">{sar(check.remainingBudget)}</div>
+            <div className="mt-0.5 text-[11px] text-muted-foreground">الباقي من ميزانيتك</div>
+          </div>
+        )}
       </div>
       <p className="mt-3 text-center text-xs text-muted-foreground">
         {stopsWord(stops.length)} · {num(trip.distance_km)} كم مع الرجعة

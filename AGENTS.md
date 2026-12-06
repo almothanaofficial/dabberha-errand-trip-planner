@@ -42,3 +42,4 @@ use the editor.
 - Maps and AI answers are cached for the session with TanStack Query (staleTime Infinity). Why: the same call is never repeated.
 - Show numbers through src/lib/format.ts helpers, never raw digits. Why: the UI uses Arabic-Indic numerals everywhere.
 - The tab bar is rendered by __root.tsx outside the animated screen wrapper. Why: a transformed ancestor breaks fixed positioning.
+- An open (unlimited) budget or time is stored as 0 in trips.budget_sar / trips.time_min and read through checkPlan. Why: no schema change, and one place decides when warnings show.

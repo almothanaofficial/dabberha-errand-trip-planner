@@ -15,6 +15,7 @@ import {
 import { openAt, pickNearby } from "@/lib/nearby";
 import {
   buildOptions, candidates, hasOpenWithin, optimize, optionTag, reachTiers, roughMatrix, matrixNodes, searchQuery, shortlistAll, tripMapsUrl,
+  activityFor, fitsActivity, shareSellers, stopMapsUrl,
   type NearPlace, type Place,
 } from "@/lib/route-plan";
 
@@ -105,9 +106,9 @@ describe("planning", () => {
 
 describe("budget and time written in the text", () => {
   it("reads them plainly when the AI is unavailable, and never takes a watch to buy as time", () => {
-    expect(localAmounts("أبي قهوة بميزانية ٤٠٠ وعندي نص ساعة")).toEqual({ budget: 400, time: 30 });
-    expect(localAmounts("عندي ساعتين ومعي 150 ريال")).toEqual({ budget: 150, time: 120 });
-    expect(localAmounts("أبي أشتري ساعة هدية لأبوي")).toEqual({ budget: null, time: null });
+    expect(localAmounts("أبي قهوة بميزانية ٤٠٠ وعندي نص ساعة")).toMatchObject({ budget: 400, time: 30, budgetOpen: false, timeOpen: false });
+    expect(localAmounts("عندي ساعتين ومعي 150 ريال")).toMatchObject({ budget: 150, time: 120 });
+    expect(localAmounts("أبي أشتري ساعة هدية لأبوي")).toMatchObject({ budget: null, time: null, budgetOpen: false, timeOpen: false });
     expect(items("أبي أشتري ساعة").map((i) => i.cat)).toEqual(["watches"]);
   });
 });
@@ -228,5 +229,75 @@ describe("real places", () => {
     expect(url).toContain("destination_place_id=P2");
     expect(url).toContain("waypoint_place_ids=P1");
     expect(url).toContain("travelmode=driving");
+  });
+
+  it("opens one stop from its own saved place, and the rest of the trip from where the user is", () => {
+    const stop = { name: "دانكن", lat: 21.3362143, lng: 39.6830631, place_id: "PX" };
+    expect(stopMapsUrl(stop)).toBe("https://www.google.com/maps/dir/?api=1&destination=21.3362143,39.6830631&destination_place_id=PX&travelmode=driving");
+    const rest = tripMapsUrl(null, [{ lat: 21.31, lng: 39.68, place_id: "P1" }, stop]);
+    expect(rest).not.toContain("origin=");
+    expect(rest).toContain("destination=21.3362143,39.6830631&destination_place_id=PX");
+    expect(rest).toContain(`waypoints=${encodeURIComponent("21.31,39.68")}`);
+  });
+
+  it("uses one place for coffee and donuts even when only one search found it, unless it adds more than 10 minutes", () => {
+    const groups = groupItems([
+      { id: "1", cat: "coffee", label: "قهوة", productId: null },
+      { id: "2", cat: "bakery", label: "دونات", productId: null },
+    ]);
+    const [coffee, bakery] = groups;
+    const cafe = { ...place("cafe", 24.834), name: "M coffee" };
+    const dunkin = { ...place("dunkin", 24.86), name: "دانكن دونتس | drive through" };
+    const all = {
+      [coffee!.key]: candidates(coffee!, [cafe], origin, 7, 7, catalog, TODAY),
+      [bakery!.key]: candidates(bakery!, [dunkin], origin, 7, 7, catalog, TODAY),
+    };
+    const options = shortlistAll(groups, shareSellers(groups, all, catalog, TODAY), 3);
+    expect(options[coffee!.key]!.map((o) => o.id)).toEqual(["cafe", "dunkin"]);
+    expect(options[bakery!.key]!.map((o) => o.id)).toEqual(["dunkin"]);
+    const ids = ["origin", "cafe", "dunkin"];
+    const km = [[0, 1, 4], [1, 0, 4], [4, 4, 0]];
+    const near = optimize({ groups, options, matrix: { ids, km, min: [[0, 2, 8], [2, 0, 8], [8, 8, 0]], approx: false }, priority: "balanced", favIds: [] });
+    expect(near.stops.map((s) => s.place_id)).toEqual(["dunkin"]);
+    expect(near.stops[0]!.covers).toEqual([coffee!.key, bakery!.key]);
+    // The café is a 30-minute detour here, so merging is still better; a far Dunkin for coffee alone is never forced.
+    const solo = optimize({ groups: [coffee!], options, matrix: { ids, km, min: [[0, 2, 30], [2, 0, 30], [30, 30, 0]], approx: false }, priority: "balanced", favIds: [] });
+    expect(solo.stops.map((s) => s.place_id)).toEqual(["cafe"]);
+  });
+
+  it("offers a hypermarket for groceries and perfume, but not a named shop", () => {
+    const [market, perfume] = groupItems([
+      { id: "1", cat: "supermarket", label: "حليب", productId: "milk" },
+      { id: "2", cat: "perfume", label: "عطر", productId: null },
+    ]);
+    const lulu = { ...place("lulu", 24.84), name: "لولو هايبر ماركت" };
+    const all = { [market!.key]: candidates(market!, [lulu], origin, 7, 7, catalog, TODAY), [perfume!.key]: [] };
+    expect(shareSellers([market!, perfume!], all, catalog, TODAY)[perfume!.key]!.map((o) => o.id)).toEqual(["lulu"]);
+    const brand = { ...perfume!, brand: "عبدالصمد القرشي" };
+    expect(shareSellers([market!, brand], { ...all, [brand.key]: [] }, catalog, TODAY)[brand.key]).toEqual([]);
+  });
+
+  it("keeps only real billiards and bowling venues, and files them under ترفيه", () => {
+    const billiards = activityFor("بلياردو")!;
+    expect(fitsActivity(billiards, "فايوليت بادل | Violet Padel", ["sports_complex"])).toBe(false);
+    expect(fitsActivity(billiards, "مغسلة الملابس", ["laundry"])).toBe(false);
+    expect(fitsActivity(billiards, "صالة الملك للبلياردو", [])).toBe(true);
+    const bowling = activityFor("بولينج")!;
+    expect(fitsActivity(bowling, "Strike Zone", ["bowling_alley"])).toBe(true);
+    expect(fitsActivity(bowling, "Padel Club", ["sports_club"])).toBe(false);
+    expect(activityFor("قهوة")).toBeNull();
+    expect(items("أبي ألعب بلياردو").map((i) => i.cat)).toEqual(["entertainment"]);
+  });
+});
+
+describe("open budget and time", () => {
+  it("reads an open budget or time from the text", () => {
+    expect(localAmounts("أبي قهوة بدون ميزانية ووقتي مفتوح")).toMatchObject({ budget: null, time: null, budgetOpen: true, timeOpen: true });
+    expect(localAmounts("الميزانية مفتوحة وعندي ساعة")).toMatchObject({ budgetOpen: true, time: 60, timeOpen: false });
+  });
+  it("never warns or shows a remaining amount when they are open", () => {
+    expect(checkPlan(340, 200, 0, 0)).toEqual({ openBudget: true, openTime: true, remainingBudget: 0, remainingMin: 0, overBudget: false, overTime: false });
+    expect(checkPlan(340, 60, 300, 120)).toMatchObject({ overBudget: true, remainingBudget: -40 });
+    expect(canReview({ text: "كوفي", start: "حي", hours: 0, minutes: 0, timeOpen: true })).toBe(true);
   });
 });

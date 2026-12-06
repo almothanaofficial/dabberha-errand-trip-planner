@@ -50,10 +50,9 @@ function Done() {
           <div className="mt-1 text-xl font-bold">{dur(trip.total_minutes)}</div>
         </Card>
         <Card>
-          <div className="text-xs text-muted-foreground">الباقي من ميزانيتك</div>
-          <div className={cn("mt-1 text-xl font-bold", left < 0 && "text-destructive")} dir="ltr">
-            {left < 0 ? "−" : ""}
-            <span dir="rtl">{sar(Math.abs(left))}</span>
+          <div className="text-xs text-muted-foreground">{trip.budget_sar <= 0 ? "ميزانيتك" : left < 0 ? "فوق ميزانيتك" : "الباقي من ميزانيتك"}</div>
+          <div className={cn("mt-1 text-xl font-bold", trip.budget_sar > 0 && left < 0 && "text-[17px] text-destructive")}>
+            {trip.budget_sar <= 0 ? "مفتوحة" : left < 0 ? `تجاوزت بـ ${sar(-left)}` : sar(left)}
           </div>
         </Card>
       </div>

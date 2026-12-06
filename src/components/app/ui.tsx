@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { Link, type LinkProps } from "@tanstack/react-router";
-import { ArrowLeft, Coffee, Croissant, Gift, MapPin, Pill, Shirt, ShoppingCart, Smartphone, Sparkles, SprayCan, Utensils, Watch, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Coffee, Croissant, Gamepad2, Gift, MapPin, Pill, Shirt, ShoppingCart, Smartphone, Sparkles, SprayCan, Utensils, Watch, type LucideIcon } from "lucide-react";
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from "react";
 
 import type { Cat } from "@/lib/planner";
@@ -126,7 +126,7 @@ export function Sheet({
 
 export const CAT_ICONS: Record<Cat, LucideIcon> = {
   gift: Gift, coffee: Coffee, supermarket: ShoppingCart, pharmacy: Pill, bakery: Croissant,
-  clothes: Shirt, perfume: SprayCan, electronics: Smartphone, restaurant: Utensils, watches: Watch, other: MapPin,
+  clothes: Shirt, perfume: SprayCan, electronics: Smartphone, restaurant: Utensils, watches: Watch, entertainment: Gamepad2, other: MapPin,
 };
 
 export function CatIcon({ cat, className }: { cat: Cat; className?: string }) {

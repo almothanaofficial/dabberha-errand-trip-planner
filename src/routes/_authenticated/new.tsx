@@ -156,11 +156,11 @@ function NewTrip() {
     const got = answer.understood;
     const parsed = got ? itemsFromGroups(got.groups, catalog.products) : parseErrands(text, catalog.products);
     if (got) {
-      app.fillFromText(got.budget_sar, got.time_min);
+      app.fillFromText(got.budget_sar, got.time_min, { budget: got.budget_open, time: got.time_open });
     } else {
       qc.removeQueries({ queryKey: ["understand", text] });
       const plain = localAmounts(text);
-      app.fillFromText(plain.budget, plain.time);
+      app.fillFromText(plain.budget, plain.time, { budget: plain.budgetOpen, time: plain.timeOpen });
       toast("فهمناها على السريع هالمرة، راجع الأغراض وعدّل اللي تبي");
     }
     app.setItems(parsed.items);
@@ -175,6 +175,7 @@ function NewTrip() {
     start: draft.start,
     hours: parseNum(draft.hours),
     minutes: parseNum(draft.minutes),
+    timeOpen: draft.timeOpen,
   });
 
   return (
@@ -207,20 +208,30 @@ function NewTrip() {
             <input
               aria-label="كم ميزانيتك؟"
               inputMode="numeric"
-              value={draft.budget}
+              value={draft.budgetOpen ? "مفتوحة" : draft.budget}
               onChange={(e) => app.editField("budget", { budget: digitsOnly(e.target.value).slice(0, 6) })}
               className="h-full min-w-0 flex-1 bg-transparent text-lg font-bold outline-hidden"
             />
-            <span className="text-sm text-muted-foreground">ر.س</span>
+            {!draft.budgetOpen && <span className="text-sm text-muted-foreground">ر.س</span>}
           </div>
         </div>
 
         <div>
           <Label Icon={Clock}>كم عندك وقت؟</Label>
+          {draft.timeOpen ? (
+            <button
+              type="button"
+              onClick={() => app.editField("time", {})}
+              className={cn("flex h-[54px] w-full items-center justify-between rounded-[18px] border-[1.5px] px-4 text-lg font-bold", app.auto.time ? AUTO : "border-border bg-card")}
+            >
+              مفتوحة <span className="text-sm font-medium text-muted-foreground">حدّد وقت</span>
+            </button>
+          ) : (
           <div className="grid grid-cols-2 gap-2">
             <Combo label="الساعات" unit="ساعة" value={draft.hours} options={[0, 1, 2, 3, 4, 5]} auto={app.auto.time} onChange={(hours) => app.editField("time", { hours })} />
             <Combo label="الدقائق" unit="دقيقة" value={draft.minutes} options={[0, 15, 30, 45]} auto={app.auto.time} onChange={(minutes) => app.editField("time", { minutes })} />
           </div>
+          )}
           <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
             اختار من القائمة أو اكتب الرقم بنفسك. تقدر تحط دقائق بس.
           </p>

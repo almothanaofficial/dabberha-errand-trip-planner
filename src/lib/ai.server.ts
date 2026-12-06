@@ -20,13 +20,13 @@ async function askJson(system: string, user: string, name: string, schema: Recor
   return JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, ""));
 }
 
-const CATEGORIES = ["supermarket", "gift", "coffee", "pharmacy", "bakery", "clothes", "perfume", "electronics", "restaurant", "watches", "other"];
+const CATEGORIES = ["supermarket", "gift", "coffee", "pharmacy", "bakery", "clothes", "perfume", "electronics", "restaurant", "watches", "entertainment", "other"];
 
 const UNDERSTAND = `You read errands written in Saudi colloquial Arabic and return JSON: the things to buy grouped by the kind of shop, plus the budget and the time the person has.
 Items and groups:
 - Every thing the person wants to buy or do must appear in exactly one group's "items". Never drop one and never invent one.
 - A group exists only for a real thing to buy or a place to visit. Never make a group from filler, budget or time words (ميزانية، ريال، وقت، مشوار، بسرعة).
-- category is one of: ${CATEGORIES.join(", ")}. Groceries and home supplies (حليب، بيض، خبز، رز، ماء، منظفات…) are "supermarket". Donuts, cakes and pastries are "bakery". Coffee drinks are "coffee". Perfume, oud and bukhoor are "perfume". Meals are "restaurant". Wrist watches and smart watches are "watches". Use "other" only for a real item that fits no other category.
+- category is one of: ${CATEGORIES.join(", ")}. Groceries and home supplies (حليب، بيض، خبز، رز، ماء، منظفات…) are "supermarket". Donuts, cakes and pastries are "bakery". Coffee drinks are "coffee". Perfume, oud and bukhoor are "perfume". Meals are "restaurant". Wrist watches and smart watches are "watches". Activities and places to play or have fun (بلياردو، بولينج، سينما، ملاهي، ألعاب) are "entertainment", with label "ترفيه" and "search" set to the activity itself ("بلياردو", "بولينج"); never turn one activity into another. Use "other" only for a real item that fits no other category.
 - "label" is the Arabic store type for the group: سوبرماركت، محل هدايا، كوفي، صيدلية، مخبز، محل ملابس، محل عطور، محل إلكترونيات، مطعم، محل ساعات, or for "other" the kind of shop that sells the item.
 - "items" are the item names in Arabic as the person meant them, with normal spelling (قهوه → قهوة), without verbs or filler words.
 - "search" is a short Arabic phrase to type into Google Maps to find any shop that sells the items, built from the item itself: "دونات", "عطور", "ملابس رجالية", "ساعات", "قهوة مختصة", "هدايا", "ورد". For supermarket use "سوبرماركت"; for pharmacy use "صيدلية". Do not put a city or a brand in it.
@@ -39,13 +39,15 @@ Budget and time:
 - "time_min" is how long the person has, in minutes, when stated as a duration ("عندي ساعة" → 60, "خلال ساعتين" → 120, "عندي نص ساعة" → 30, "بميزانية 400 وساعة" → 60), otherwise null.
 - Decide by meaning, not by the word. ساعة / ساعتين / دقيقة is TIME when it is a duration, but an ITEM in category "watches" when it is something to buy ("أبي أشتري ساعة", "ساعة يد", "ساعة هدية لأبوي", "ساعة ذكية").
 - If you cannot tell which one a time word means, keep it as a "watches" item, leave time_min null, and set "unclear_time" to {"word": the word as written, "minutes": the minutes it would mean as a duration}. Otherwise "unclear_time" is null.
+- "budget_open" is true when the person says they have no budget limit ("بدون ميزانية", "الميزانية مفتوحة", "ما حددت ميزانية", "الميزانية عادي"); then budget_sar is null. Otherwise false.
+- "time_open" is true when the person says they have no time limit ("وقتي مفتوح", "ما حددت وقت", "بدون وقت محدد", "الوقت عادي"); then time_min is null. Otherwise false.
 Return only the JSON.`;
 
 const nullable = (type: string) => ({ type: [type, "null"] });
 const GROUPS_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["groups", "budget_sar", "time_min", "unclear_time"],
+  required: ["groups", "budget_sar", "time_min", "unclear_time", "budget_open", "time_open"],
   properties: {
     groups: {
       type: "array",
@@ -66,6 +68,8 @@ const GROUPS_SCHEMA = {
     },
     budget_sar: nullable("number"),
     time_min: nullable("number"),
+    budget_open: { type: "boolean" },
+    time_open: { type: "boolean" },
     unclear_time: {
       type: ["object", "null"],
       additionalProperties: false,
@@ -93,7 +97,7 @@ export async function understandText(request: string): Promise<Understood> {
   }
   const budget = amount(raw["budget_sar"], 999_999);
   const time = amount(raw["time_min"], 24 * 60);
-  if (groups.length === 0 && budget === null && time === null) throw new Error("AI returned nothing");
+  if (groups.length === 0 && budget === null && time === null && raw["budget_open"] !== true && raw["time_open"] !== true) throw new Error("AI returned nothing");
   const unclear = raw["unclear_time"] as { word?: unknown; minutes?: unknown } | null;
   const word = text(unclear?.word);
   const minutes = amount(unclear?.minutes, 24 * 60);
@@ -102,6 +106,8 @@ export async function understandText(request: string): Promise<Understood> {
     budget_sar: budget,
     time_min: time,
     unclear_time: word && minutes && groups.some((g) => g.category === "watches") ? { word, minutes } : null,
+    budget_open: budget === null && raw["budget_open"] === true,
+    time_open: time === null && raw["time_open"] === true,
   };
 }
 

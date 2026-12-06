@@ -8,7 +8,7 @@ import { Btn, btnClass, EmptyState, IconBtn, Loading } from "@/components/app/ui
 import { arriveAt, currentTripQuery, useRun } from "@/lib/db";
 import { minutesWord, num, sar, toAr } from "@/lib/format";
 import { asCat, CATS } from "@/lib/planner";
-import { stopMapsUrl } from "@/lib/route-plan";
+import { stopMapsUrl, tripMapsUrl } from "@/lib/route-plan";
 import { seo } from "@/lib/seo";
 import { cn } from "@/lib/utils";
 
@@ -38,7 +38,7 @@ function Drive() {
 
   return (
     <main className="relative flex h-dvh flex-col overflow-hidden bg-map">
-      <TripMap trip={trip} step={index} className="absolute inset-0" padding={{ top: 120, right: 50, bottom: 400, left: 50 }} />
+      <TripMap trip={trip} step={index} className="absolute inset-0" padding={{ top: 120, right: 50, bottom: 460, left: 50 }} />
 
       <div className="relative z-10 m-4 flex items-center gap-3 rounded-[22px] bg-card p-3 shadow-float">
         <span className="grid size-11 shrink-0 place-items-center rounded-[14px] bg-lime-light">
@@ -88,13 +88,13 @@ function Drive() {
               </>
             )}
           </Btn>
-          <a
-            href={stopMapsUrl(stop)}
-            target="_blank"
-            rel="noreferrer"
-            className={btnClass("secondary", "font-medium")}
-          >
-            <MapIcon className="size-5" aria-hidden /> افتح هالمحطة في قوقل ماب
+          {!last && (
+            <a href={tripMapsUrl(null, stops.slice(index))} target="_blank" rel="noreferrer" className={btnClass("secondary", "font-medium")}>
+              <MapIcon className="size-5" aria-hidden /> افتح الرحلة كاملة في قوقل ماب
+            </a>
+          )}
+          <a href={stopMapsUrl(stop)} target="_blank" rel="noreferrer" className={btnClass("secondary", "font-medium")}>
+            <Navigation className="size-5" aria-hidden /> افتح المحطة الجاية بس
           </a>
           <button type="button" className="h-11 w-full text-[15px] font-bold" onClick={leave}>
             اطلع من المشوار

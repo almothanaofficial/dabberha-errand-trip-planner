@@ -1,6 +1,6 @@
 // Google Maps Platform calls, server only. Every call goes through the Lovable connector gateway.
 import type { LatLng } from "./planner";
-import { hasOpenWithin, type NearPlace, type Place } from "./route-plan";
+import { activityFor, fitsActivity, hasOpenWithin, type NearPlace, type Place } from "./route-plan";
 import { distanceKm } from "./planner";
 
 const GATEWAY = "https://connector-gateway.lovable.dev/google_maps";
@@ -45,15 +45,19 @@ interface RawPlace {
   currentOpeningHours?: { openNow?: boolean };
   priceLevel?: string;
   businessStatus?: string;
+  types?: string[];
 }
 
 /** One Places (New) Text Search around a point. Permanently closed places are dropped. */
 export async function searchPlaces(query: string, center: LatLng, radiusKm: number): Promise<Place[]> {
+  // An activity (billiards, bowling) keeps only venues whose type or name is that activity.
+  const activity = activityFor(query);
   const data = (await call("/places/v1/places:searchText", {
     method: "POST",
-    mask: "places.id,places.displayName,places.location,places.rating,places.userRatingCount,places.currentOpeningHours.openNow,places.priceLevel,places.businessStatus",
+    mask: "places.id,places.displayName,places.location,places.rating,places.userRatingCount,places.currentOpeningHours.openNow,places.priceLevel,places.businessStatus,places.types",
     body: {
       textQuery: query,
+      ...(activity?.type ? { includedType: activity.type } : {}),
       languageCode: "ar",
       regionCode: "SA",
       pageSize: 20,
@@ -66,6 +70,7 @@ export async function searchPlaces(query: string, center: LatLng, radiusKm: numb
     const lng = p.location?.longitude;
     if (!p.id || !p.displayName?.text || lat === undefined || lng === undefined) continue;
     if (p.businessStatus === "CLOSED_PERMANENTLY") continue;
+    if (activity && !fitsActivity(activity, p.displayName.text, p.types ?? [])) continue;
     out.push({
       id: p.id,
       name: p.displayName.text,

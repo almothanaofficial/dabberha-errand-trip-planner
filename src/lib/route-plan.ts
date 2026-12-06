@@ -110,11 +110,11 @@ export interface PlanResult {
 }
 
 export const VISIT_MIN: Record<Cat, number> = {
-  supermarket: 25, gift: 20, coffee: 10, pharmacy: 10, bakery: 10, clothes: 30, perfume: 20, electronics: 20, restaurant: 45, watches: 20, other: 15,
+  supermarket: 25, gift: 20, coffee: 10, pharmacy: 10, bakery: 10, clothes: 30, perfume: 20, electronics: 20, restaurant: 45, watches: 20, entertainment: 60, other: 15,
 };
 /** Typical spend at a mid-priced place; scaled by Google's price level. Rough figures, always shown as approximate. */
 const TYPICAL_SPEND: Record<Cat, number> = {
-  supermarket: 0, gift: 100, coffee: 18, pharmacy: 40, bakery: 25, clothes: 200, perfume: 250, electronics: 300, restaurant: 60, watches: 300, other: 50,
+  supermarket: 0, gift: 100, coffee: 18, pharmacy: 40, bakery: 25, clothes: 200, perfume: 250, electronics: 300, restaurant: 60, watches: 300, entertainment: 60, other: 50,
 };
 const LEVEL_FACTOR = [1, 0.7, 1, 1.5, 2.2];
 const CHEAP_CHAINS = ["بنده", "الدانوب", "العثيم", "لولو", "كارفور", "panda", "danube", "othaim", "lulu", "carrefour"];
@@ -126,9 +126,60 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
 const fold = (s: string) => normalize(s).toLowerCase();
 export const isCheapChain = (name: string) => CHEAP_CHAINS.some((c) => fold(name).includes(fold(c)));
 
+/** Minutes a combined stop may add before two separate stops are preferred. */
+const MERGE_BONUS = 10;
+const named = (name: string, list: string[]) => list.some((w) => fold(name).includes(fold(w)));
+const DONUT_CAFES = ["دنكن", "دانكن", "dunkin", "كرسبي", "كريسبي", "krispy", "تيم هورتنز", "tim hortons"];
+const HYPERMARKETS = ["هايبر", "hyper", "لولو", "lulu", "كارفور", "carrefour", "الدانوب", "danube"];
+const HYPER_SELLS: Cat[] = ["supermarket", "bakery", "perfume", "electronics", "clothes"];
+
+/** Whether a place is known by its name to sell what a group needs, whichever search found it. */
+export function sellsByName(name: string, g: Group): boolean {
+  if (g.brand || g.placeHint) return false;
+  if (named(name, DONUT_CAFES)) return g.cat === "coffee" || (g.cat === "bakery" && g.labels.every((l) => /دونات|donut/.test(fold(l))));
+  if (named(name, HYPERMARKETS)) return HYPER_SELLS.includes(g.cat);
+  return false;
+}
+
+/**
+ * Offers a place found for one group to every other group it also sells for (Dunkin: coffee and donuts;
+ * a hypermarket: groceries and perfume), so one stop can serve both.
+ */
+export function shareSellers(groups: Group[], all: Record<string, Option[]>, catalog: Catalog, today: string): Record<string, Option[]> {
+  const out: Record<string, Option[]> = {};
+  for (const g of groups) out[g.key] = [...(all[g.key] ?? [])];
+  for (const from of groups) {
+    for (const o of all[from.key] ?? []) {
+      for (const g of groups) {
+        const list = out[g.key];
+        if (g === from || !list || list.some((x) => x.id === o.id) || !sellsByName(o.name, g)) continue;
+        const cost = estimateCost(g, o, catalog, today);
+        if (g.maxPrice != null && cost > g.maxPrice) continue;
+        list.push({ ...o, cost, visit: VISIT_MIN[g.cat], note: null });
+      }
+    }
+  }
+  for (const list of Object.values(out)) list.sort((a, b) => a.km - b.km);
+  return out;
+}
+
+/** An activity that must match the place itself: a search for one never returns another kind of venue. */
+export interface Activity {
+  words: string[];
+  /** Google's place type for it, when it has one */
+  type: string | null;
+}
+const ACTIVITIES: Activity[] = [
+  { words: ["بلياردو", "بليارد", "سنوكر", "billiard", "snooker", "pool hall"], type: null },
+  { words: ["بولينج", "بولنج", "بولينق", "bowling"], type: "bowling_alley" },
+];
+export const activityFor = (query: string): Activity | null => ACTIVITIES.find((a) => named(query, a.words)) ?? null;
+/** A result is kept only when its type or its name says it is that activity (never padel or a laundry for billiards). */
+export const fitsActivity = (a: Activity, name: string, types: string[]) => (a.type !== null && types.includes(a.type)) || named(name, a.words);
+
 const SEARCH_WORD: Record<Cat, string> = {
   supermarket: "سوبرماركت", gift: "هدايا", coffee: "قهوة", pharmacy: "صيدلية", bakery: "مخبز", clothes: "ملابس",
-  perfume: "عطور", electronics: "إلكترونيات", restaurant: "مطعم", watches: "ساعات", other: "",
+  perfume: "عطور", electronics: "إلكترونيات", restaurant: "مطعم", watches: "ساعات", entertainment: "ترفيه", other: "",
 };
 
 /**
@@ -367,7 +418,8 @@ export function optimize(input: OptimizeInput): PlanResult {
       const seq = order.map((i) => visits[i]).filter((v): v is Visit => !!v);
       // Groceries last so they stay cold.
       if (seq.some((v, i) => v.market && seq.slice(i + 1).some((later) => !later.market))) continue;
-      let score = 0;
+      // One place for two errands wins unless it adds more than ten minutes.
+      let score = -MERGE_BONUS * seq.reduce((t, v) => t + v.groups.length - 1, 0);
       let prev = 0;
       seq.forEach((v, i) => {
         score += min(prev, v.node) + v.visit + lambda * v.cost;
@@ -531,15 +583,21 @@ export function optionTag(o: Option, peers: Option[], plan: Pick<SavedPlan, "gro
 }
 
 type Pin = { lat: number | null; lng: number | null; place_id: string | null };
-const at = (p: LatLng) => `${p.lat},${p.lng}`;
+/** Latitude first, then longitude, as plain Western digits. */
+const at = (p: LatLng) => `${Number(p.lat)},${Number(p.lng)}`;
+const onEarth = (s: Pin): s is Pin & LatLng =>
+  s.lat !== null && s.lng !== null && Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lng)) && Math.abs(Number(s.lat)) <= 90 && Math.abs(Number(s.lng)) <= 180;
 
-/** Google Maps directions through every stop, in order. */
-export function tripMapsUrl(origin: LatLng, stops: Pin[]): string {
-  const pins = stops.filter((s): s is Pin & LatLng => s.lat !== null && s.lng !== null);
+/**
+ * Google Maps directions through every stop, in order, each from its own saved place.
+ * With no origin, Google starts from where the user is right now.
+ */
+export function tripMapsUrl(origin: LatLng | null, stops: Pin[]): string {
+  const pins = stops.filter(onEarth);
   const last = pins[pins.length - 1];
   if (!last) return "https://www.google.com/maps";
   const way = pins.slice(0, -1);
-  const params = [`api=1`, `origin=${at(origin)}`, `destination=${at(last)}`];
+  const params = [`api=1`, ...(origin ? [`origin=${at(origin)}`] : []), `destination=${at(last)}`];
   if (last.place_id) params.push(`destination_place_id=${last.place_id}`);
   if (way.length > 0) {
     params.push(`waypoints=${encodeURIComponent(way.map(at).join("|"))}`);
@@ -550,7 +608,7 @@ export function tripMapsUrl(origin: LatLng, stops: Pin[]): string {
 
 /** Google Maps directions to one stop from wherever the user is. */
 export function stopMapsUrl(stop: Pin & { name: string }): string {
-  if (stop.lat === null || stop.lng === null) return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(stop.name)}`;
+  if (!onEarth(stop)) return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(stop.name)}`;
   const id = stop.place_id ? `&destination_place_id=${stop.place_id}` : "";
-  return `https://www.google.com/maps/dir/?api=1&destination=${stop.lat},${stop.lng}${id}&travelmode=driving`;
+  return `https://www.google.com/maps/dir/?api=1&destination=${at(stop)}${id}&travelmode=driving`;
 }

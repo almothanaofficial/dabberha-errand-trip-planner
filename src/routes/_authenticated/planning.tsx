@@ -16,6 +16,7 @@ import {
   optionsPerGroup,
   roughMatrix,
   searchQuery,
+  shareSellers,
   shortlistAll,
   stopFacts,
   type Matrix,
@@ -94,7 +95,7 @@ function Planning() {
         const hit = found[g.key];
         all[g.key] = hit ? candidates(g, hit.places, from, radiusKm, hit.reachKm, catalog, today) : [];
       }
-      const options = shortlistAll(groups, all, optionsPerGroup(groups.length));
+      const options = shortlistAll(groups, shareSellers(groups, all, catalog, today), optionsPerGroup(groups.length));
       const nodes = matrixNodes(options);
 
       let matrix: Matrix = { ids: ["origin"], min: [[0]], km: [[0]], approx: false };

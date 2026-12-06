@@ -244,8 +244,8 @@ function Review() {
 
         <ul className="flex flex-wrap gap-2 pb-2" aria-label="ملخص طلبك">
           {[
-            { Icon: Wallet, text: sar(app.budget), auto: app.auto.budget },
-            { Icon: Clock, text: durLong(app.available), auto: app.auto.time },
+            { Icon: Wallet, text: draft.budgetOpen ? "ميزانية مفتوحة" : sar(app.budget), auto: app.auto.budget },
+            { Icon: Clock, text: draft.timeOpen ? "وقت مفتوح" : durLong(app.available), auto: app.auto.time },
             { Icon: MapPin, text: draft.start.replace(/^.*·\s*/, "") || "—", auto: false },
             { Icon: Scale, text: PRIORITY_LABEL[draft.priority], auto: false },
           ].map(({ Icon, text, auto }) => (

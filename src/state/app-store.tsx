@@ -20,6 +20,10 @@ export interface Draft {
   budget: string;
   hours: string;
   minutes: string;
+  /** the user said there is no budget limit; saved as 0 */
+  budgetOpen: boolean;
+  /** the user said there is no time limit; saved as 0 */
+  timeOpen: boolean;
   start: string;
   /** set when the start point came from the device or a saved trip */
   originLat: number | null;
@@ -28,7 +32,7 @@ export interface Draft {
 }
 
 const emptyDraft: Draft = {
-  text: "", budget: "٣٠٠", hours: "٢", minutes: "٠", start: "", originLat: null, originLng: null, priority: "balanced",
+  text: "", budget: "٣٠٠", hours: "٢", minutes: "٠", budgetOpen: false, timeOpen: false, start: "", originLat: null, originLng: null, priority: "balanced",
 };
 
 interface TripLike {
@@ -53,29 +57,32 @@ function useAppState() {
   /** a time word we could not place: is it their time, or a watch to buy? */
   const [question, setQuestion] = useState<Understood["unclear_time"]>(null);
 
-  const budget = parseNum(draft.budget);
-  const available = availableMinutes(parseNum(draft.hours), parseNum(draft.minutes));
+  const budget = draft.budgetOpen ? 0 : parseNum(draft.budget);
+  const available = draft.timeOpen ? 0 : availableMinutes(parseNum(draft.hours), parseNum(draft.minutes));
 
   const patchDraft = useCallback((p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p })), []);
 
   /** The user typed in the budget or time field. */
   const editField = useCallback((field: "budget" | "time", p: Partial<Draft>) => {
-    setDraft((d) => ({ ...d, ...p }));
+    setDraft((d) => ({ ...d, ...p, ...(field === "budget" ? { budgetOpen: false } : { timeOpen: false }) }));
     setTouched((t) => ({ ...t, [field]: true }));
     setAuto((a) => ({ ...a, [field]: false }));
   }, []);
 
   /** Fills budget and time from what the text said, unless the user already typed them. */
   const fillFromText = useCallback(
-    (budgetSar: number | null, timeMin: number | null) => {
+    (budgetSar: number | null, timeMin: number | null, open: { budget: boolean; time: boolean } = { budget: false, time: false }) => {
       const fill: Partial<Draft> = {};
-      if (budgetSar !== null && !touched.budget) fill.budget = toAr(budgetSar);
-      if (timeMin !== null && !touched.time) {
-        fill.hours = toAr(Math.floor(timeMin / 60));
-        fill.minutes = toAr(timeMin % 60);
+      if (!touched.budget) {
+        if (budgetSar !== null) Object.assign(fill, { budget: toAr(budgetSar), budgetOpen: false });
+        else if (open.budget) fill.budgetOpen = true;
+      }
+      if (!touched.time) {
+        if (timeMin !== null) Object.assign(fill, { hours: toAr(Math.floor(timeMin / 60)), minutes: toAr(timeMin % 60), timeOpen: false });
+        else if (open.time) fill.timeOpen = true;
       }
       setDraft((d) => ({ ...d, ...fill }));
-      setAuto((a) => ({ budget: a.budget || fill.budget !== undefined, time: a.time || fill.hours !== undefined }));
+      setAuto((a) => ({ budget: a.budget || fill.budgetOpen !== undefined, time: a.time || fill.timeOpen !== undefined }));
     },
     [touched],
   );
@@ -94,6 +101,8 @@ function useAppState() {
       budget: toAr(trip.budget_sar),
       hours: toAr(Math.floor(trip.time_min / 60)),
       minutes: toAr(trip.time_min % 60),
+      budgetOpen: trip.budget_sar <= 0,
+      timeOpen: trip.time_min <= 0,
       start: trip.origin_label ?? "",
       originLat: trip.origin_lat,
       originLng: trip.origin_lng,

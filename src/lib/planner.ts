@@ -12,6 +12,7 @@ export type Cat =
   | "electronics"
   | "restaurant"
   | "watches"
+  | "entertainment"
   | "other";
 export type Priority = "fast" | "cheap" | "balanced";
 
@@ -84,12 +85,13 @@ export const CATS: Record<Cat, { short: string; group: string; the: string }> = 
   electronics: { short: "إلكترونيات", group: "محل إلكترونيات", the: "الإلكترونيات" },
   restaurant: { short: "مطعم", group: "مطعم", the: "المطعم" },
   watches: { short: "ساعات", group: "محل ساعات", the: "الساعة" },
+  entertainment: { short: "ترفيه", group: "ترفيه", the: "الترفيه" },
   other: { short: "محل", group: "محل ثاني", the: "الغرض" },
 };
 
 /** Groceries last so they stay cold. */
 export const CAT_ORDER: Cat[] = [
-  "gift", "clothes", "perfume", "watches", "electronics", "pharmacy", "other", "restaurant", "coffee", "bakery", "supermarket",
+  "gift", "clothes", "perfume", "watches", "electronics", "pharmacy", "other", "entertainment", "restaurant", "coffee", "bakery", "supermarket",
 ];
 export const isCat = (v: string): v is Cat => v in CATS;
 export const asCat = (v: string): Cat => (isCat(v) ? v : "other");
@@ -148,6 +150,10 @@ export interface Understood {
   time_min: number | null;
   /** a time word (ساعة، ساعتين…) that may be a duration or a thing to buy; it is kept as an item until the user says */
   unclear_time: { word: string; minutes: number } | null;
+  /** the person said they have no budget limit */
+  budget_open: boolean;
+  /** the person said they have no time limit */
+  time_open: boolean;
 }
 
 /** Turns the understood groups into items; every item the user wrote is kept. */
@@ -183,6 +189,8 @@ const LOCAL_RULES: [RegExp, Cat, string][] = [
   [/صيدلي|دوا|بنادول/, "pharmacy", "أغراض الصيدلية"],
   [/مطعم|غدا|عشا|فطور|برجر|بيتزا|شاورما/, "restaurant", "أكل"],
   [/كوفي|قهو[ةه](?!\s*(عربي|سعودي))/, "coffee", "قهوة"],
+  [/بلياردو|سنوكر/, "entertainment", "بلياردو"],
+  [/بولي?ن[جق]/, "entertainment", "بولينج"],
   [/دونات/, "bakery", "دونات"],
   [/كرواسون/, "bakery", "كرواسون"],
   [/كيك/, "bakery", "كيك"],
@@ -207,7 +215,7 @@ export function parseErrands(text: string, products: ProductRow[]): { items: Ite
 }
 
 /** Budget and time written plainly in the text; used only when the AI is unavailable. */
-export function localAmounts(text: string): { budget: number | null; time: number | null } {
+export function localAmounts(text: string): { budget: number | null; time: number | null; budgetOpen: boolean; timeOpen: boolean } {
   const t = normalize(text).replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
   const budget = /ميزاني\S*\s+(\d{1,6})/.exec(t)?.[1] ?? /(\d{1,6})\s*ريال/.exec(t)?.[1];
   const hours = /(?:عندي|خلال|معي)\s+(\d{1,2})\s+ساع/.exec(t)?.[1];
@@ -220,7 +228,10 @@ export function localAmounts(text: string): { budget: number | null; time: numbe
         : /(?:عندي|خلال|معي)\s+ساعه/.test(t)
           ? 60
           : null;
-  return { budget: budget ? Number(budget) : null, time };
+  const open = "(?:مفتوح\\S*|عادي|ما حددت\\S*|مو محدد\\S*)";
+  const budgetOpen = !budget && new RegExp(`بدون ميزاني|ما حددت\\S* (ال)?ميزاني|(ال)?ميزاني\\S* ${open}`).test(t);
+  const timeOpen = time === null && new RegExp(`بدون وقت|ما حددت\\S* (ال)?وقت|(ال)?وقت\\S* ${open}`).test(t);
+  return { budget: budget ? Number(budget) : null, time, budgetOpen, timeOpen };
 }
 
 /** Items that go to the same kind of place (and the same named shop or area) are one stop to find. */
@@ -317,25 +328,36 @@ export const availableMinutes = (hours: number, minutes: number) =>
   Math.max(0, hours) * 60 + Math.max(0, minutes);
 
 export interface PlanCheck {
+  /** no budget limit: nothing to warn about and nothing left to show */
+  openBudget: boolean;
+  /** no time limit */
+  openTime: boolean;
   remainingBudget: number;
   remainingMin: number;
   overBudget: boolean;
   overTime: boolean;
 }
 
-/** Compares the plan with what the user has. Only ever used to warn, never to block. */
+/**
+ * Compares the plan with what the user has. Only ever used to warn, never to block.
+ * A budget or time of 0 means the user left it open: no warning and nothing remaining.
+ */
 export function checkPlan(cost: number, minutes: number, budget: number, available: number): PlanCheck {
+  const openBudget = budget <= 0;
+  const openTime = available <= 0;
   return {
-    remainingBudget: round2(budget - cost),
-    remainingMin: available - minutes,
-    overBudget: cost > budget,
-    overTime: minutes > available,
+    openBudget,
+    openTime,
+    remainingBudget: openBudget ? 0 : round2(budget - cost),
+    remainingMin: openTime ? 0 : available - minutes,
+    overBudget: !openBudget && cost > budget,
+    overTime: !openTime && minutes > available,
   };
 }
 
-/** The request can be reviewed once it has text, a start point and some time. */
-export const canReview = (d: { text: string; start: string; hours: number; minutes: number }) =>
-  d.text.trim().length > 0 && d.start.trim().length > 0 && availableMinutes(d.hours, d.minutes) > 0;
+/** The request can be reviewed once it has text, a start point and some time (or an open time). */
+export const canReview = (d: { text: string; start: string; hours: number; minutes: number; timeOpen?: boolean }) =>
+  d.text.trim().length > 0 && d.start.trim().length > 0 && (d.timeOpen === true || availableMinutes(d.hours, d.minutes) > 0);
 
 /** Valid offers from stores within the radius. */
 export function nearbyOffers(catalog: Catalog, origin: LatLng, radiusKm: number, today: string) {
