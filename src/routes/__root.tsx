@@ -8,7 +8,12 @@ import {
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
+import { useRouterState } from "@tanstack/react-router";
+
+import { Toaster } from "@/components/ui/sonner";
+import { TabBar, TAB_PATHS } from "@/components/app/tab-bar";
+import { AppProvider } from "@/state/app-store";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
@@ -80,22 +85,31 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     // twitter:image here: every page without its own would inherit the root's preview image.
     meta: [
       { charSet: "utf-8" },
-      { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Lovable App" },
-      { name: "description", content: "Lovable Generated Project" },
-      { name: "author", content: "Lovable" },
-      { property: "og:title", content: "Lovable App" },
-      { property: "og:description", content: "Lovable Generated Project" },
+      { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
+      { title: "دبّرها | DABBERHA — مشاويرك علينا، ووقتك لك." },
+      {
+        name: "description",
+        content: "اكتب مشاويرك بكلامك، ودبّرها ترتّبها لك في رحلة وحدة قصيرة داخل وقتك وميزانيتك.",
+      },
+      { name: "theme-color", content: "#214836" },
+      { name: "apple-mobile-web-app-capable", content: "yes" },
+      { name: "apple-mobile-web-app-title", content: "دبّرها" },
+      { property: "og:title", content: "دبّرها | DABBERHA" },
+      { property: "og:description", content: "مشاويرك علينا، ووقتك لك." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:site", content: "@Lovable" },
     ],
     links: [
+      { rel: "stylesheet", href: appCss },
+      { rel: "icon", type: "image/png", href: "/favicon.png" },
+      { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
+      { rel: "manifest", href: "/manifest.webmanifest" },
+      { rel: "preconnect", href: "https://fonts.googleapis.com" },
+      { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
       {
         rel: "stylesheet",
-        href: appCss,
+        href: "https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;700&display=swap",
       },
-      { rel: "icon", href: "/favicon.ico", type: "image/x-icon" },
     ],
   }),
   shellComponent: RootShell,
@@ -106,7 +120,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 function RootShell({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="ar" dir="rtl">
       <head>
         <HeadContent />
       </head>
@@ -120,11 +134,28 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const location = useRouterState({ select: (s) => s.location });
+  const path = location.pathname;
+  const index = location.state.__TSR_index;
+  // Going back in history slides the other way.
+  const nav = useRef({ path, index, dir: "fwd" });
+  if (nav.current.path !== path) {
+    nav.current = { path, index, dir: index < nav.current.index ? "back" : "fwd" };
+  }
+  const showTabs = TAB_PATHS.includes(path);
 
   return (
     <QueryClientProvider client={queryClient}>
-      {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-      <Outlet />
+      <AppProvider>
+        <div className="relative mx-auto min-h-dvh w-full max-w-[440px] overflow-x-clip bg-background shadow-float">
+          <div key={path} className={nav.current.dir === "back" ? "screen-back" : "screen-fwd"}>
+            {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
+            <Outlet />
+          </div>
+          {showTabs && <TabBar />}
+        </div>
+        <Toaster position="top-center" dir="rtl" />
+      </AppProvider>
     </QueryClientProvider>
   );
 }

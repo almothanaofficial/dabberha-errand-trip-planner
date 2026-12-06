@@ -28,3 +28,10 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+- Every screen is its own route under src/routes; bottom sheets are local state inside the screen. Why: keeps back/forward and slide direction working.
+- Shared trip state lives in src/state/app-store.tsx (in-memory React context, mock data). Why: real backend logic comes later and will replace it in one place.
+- Planning rules (parsing, store choice, budget/time checks) are pure functions in src/lib/planner.ts with tests in src/test/planner.test.ts. Why: screens only display results.
+- Show numbers through src/lib/format.ts helpers, never raw digits. Why: the UI uses Arabic-Indic numerals everywhere.
+- The tab bar is rendered by __root.tsx outside the animated screen wrapper. Why: a transformed ancestor breaks fixed positioning.
