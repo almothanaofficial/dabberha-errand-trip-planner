@@ -22,9 +22,9 @@ function must<T>(r: Result<T>): T {
 function list<T>(r: Result<T[] | null>): T[] {
   return must(r) ?? [];
 }
-function one<T>(r: Result<T | null>): T {
+function one<T>(r: Result<T>): NonNullable<T> {
   const row = must(r);
-  if (row === null) throw new Error("row not found");
+  if (row == null) throw new Error("row not found");
   return row;
 }
 

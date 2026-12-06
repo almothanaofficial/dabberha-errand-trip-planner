@@ -31,7 +31,9 @@ use the editor.
 
 ## Project rules
 - Every screen is its own route under src/routes; bottom sheets are local state inside the screen. Why: keeps back/forward and slide direction working.
-- Shared trip state lives in src/state/app-store.tsx (in-memory React context, mock data). Why: real backend logic comes later and will replace it in one place.
+- Saved data is read and written from the browser through src/lib/db.ts (queries + actions, RLS per user); src/state/app-store.tsx holds only the unsaved request draft. Why: one place for data access, and the trip survives a refresh.
+- Signed-in screens live under src/routes/_authenticated/ (browser-only gate that also sends users without a profile name to /onboarding); /, /auth stay public. Why: the session is not readable on the server.
+- Category names in code match the stores.category values in the database (supermarket, gift, coffee, pharmacy, bakery). Why: no mapping layer.
 - Planning rules (parsing, store choice, budget/time checks) are pure functions in src/lib/planner.ts with tests in src/test/planner.test.ts. Why: screens only display results.
 - Show numbers through src/lib/format.ts helpers, never raw digits. Why: the UI uses Arabic-Indic numerals everywhere.
 - The tab bar is rendered by __root.tsx outside the animated screen wrapper. Why: a transformed ancestor breaks fixed positioning.
