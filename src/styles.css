@@ -171,3 +171,9 @@
 @media (prefers-reduced-motion: reduce) {
   .screen-fwd, .screen-back, .sheet-content, .sheet-overlay, .flash-lime { animation: none; }
 }
+
+/* Home pin on the location map */
+.home-pin {
+  stroke: var(--primary);
+  fill: var(--lime);
+}

@@ -56,3 +56,23 @@ export const stopsWord = (n: number) => {
   if (n <= 10) return `${num(n)} محطات`;
   return `${num(n)} محطة`;
 };
+
+const MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
+
+const sameDay = (a: Date, b: Date) =>
+  a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+
+/** اليوم / أمس / ٤ ديسمبر */
+export const dayLabel = (iso: string, now = new Date()) => {
+  const d = new Date(iso);
+  if (sameDay(d, now)) return "اليوم";
+  if (sameDay(d, new Date(now.getTime() - 86_400_000))) return "أمس";
+  return `${num(d.getDate())} ${MONTHS[d.getMonth()] ?? ""}`;
+};
+
+/** اليوم ٩ ص */
+export const updatedLabel = (iso: string, now = new Date()) => {
+  const d = new Date(iso);
+  const h = d.getHours();
+  return `${dayLabel(iso, now)} ${num(h % 12 === 0 ? 12 : h % 12)} ${h < 12 ? "ص" : "م"}`;
+};

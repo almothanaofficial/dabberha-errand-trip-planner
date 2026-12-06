@@ -1,14 +1,16 @@
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Clock, MapPin, Pencil, Plus, Scale, Sparkles, Trash2, Wallet, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import { Btn, CatIcon, EmptyState, IconBtn, ScreenHeader, StickyFooter } from "@/components/app/ui";
 import { durLong, sar } from "@/lib/format";
-import { CAT_ORDER, CATS, parseErrands, uid, type Cat, type Item } from "@/lib/planner";
+import { catalogQuery } from "@/lib/db";
+import { CAT_ORDER, CATS, matchProducts, parseErrands, uid, type Cat, type Item } from "@/lib/planner";
 import { seo } from "@/lib/seo";
 import { useApp } from "@/state/app-store";
 
-export const Route = createFileRoute("/review")({
+export const Route = createFileRoute("/_authenticated/review")({
   head: () => seo("فهمنا طلبك", "راجع الأغراض اللي فهمناها من كلامك، وعدّلها قبل ما ندبّرها."),
   component: Review,
 });
@@ -22,6 +24,7 @@ function Review() {
   const app = useApp();
   const { items, setItems, marketOpen, setMarketOpen, draft } = app;
   const navigate = useNavigate();
+  const products = useQuery(catalogQuery).data?.products ?? [];
   const [editing, setEditing] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
   const [adding, setAdding] = useState(false);
@@ -32,17 +35,21 @@ function Review() {
     return <EmptyState text="ما كتبت مشاويرك للحين." to="/new" cta="اكتب مشاويرك" />;
   }
 
-  const market = items.filter((i) => i.cat === "market");
-  const showMarket = marketOpen || market.length > 0;
-  const needsMarketItems = showMarket && market.length === 0;
-  const others = CAT_ORDER.filter((c) => c !== "market" && items.some((i) => i.cat === c));
+  const supermarket = items.filter((i) => i.cat === "supermarket");
+  const showMarket = marketOpen || supermarket.length > 0;
+  const needsMarketItems = showMarket && supermarket.length === 0;
+  const others = CAT_ORDER.filter((c) => c !== "supermarket" && items.some((i) => i.cat === c));
   const ready = items.length > 0 && !needsMarketItems;
 
   const remove = (id: string) => setItems((list) => list.filter((i) => i.id !== id));
   const addMarket = (label: string) => {
     const clean = label.trim();
-    if (!clean || market.some((m) => m.label === clean)) return;
-    setItems((list) => [...list, { id: uid("market"), cat: "market", label: clean }]);
+    if (!clean || supermarket.some((m) => m.label === clean || m.label === matchProducts(clean, products)[0]?.name_ar)) return;
+    const product = matchProducts(clean, products)[0];
+    setItems((list) => [
+      ...list,
+      { id: uid("supermarket"), cat: "supermarket", label: product?.name_ar ?? clean, productId: product?.id ?? null },
+    ]);
     setMarketOpen(true);
   };
   const saveEdit = () => {
@@ -54,10 +61,10 @@ function Review() {
     e.preventDefault();
     const clean = newText.trim();
     if (!clean) return;
-    const parsed = parseErrands(clean);
-    const fresh: Item[] = parsed.items.length ? parsed.items : [{ id: uid("other"), cat: "other", label: clean }];
+    const parsed = parseErrands(clean, products);
+    const fresh: Item[] = parsed.items.length ? parsed.items : [{ id: uid("supermarket"), cat: "supermarket", label: clean, productId: null }];
     setItems((list) => [...list, ...fresh.filter((f) => !list.some((i) => i.cat === f.cat && i.label === f.label))]);
-    if (parsed.marketOpen) setMarketOpen(true);
+    if (parsed.marketOpen || fresh.some((f) => f.cat === "supermarket")) setMarketOpen(true);
     setNewText("");
     setAdding(false);
   };
@@ -131,7 +138,7 @@ function Review() {
 
         {showMarket && (
           <section>
-            {groupTitle("market", "نقارن أسعارها بين المحلات")}
+            {groupTitle("supermarket", "نقارن أسعارها بين المحلات")}
             {needsMarketItems ? (
               <div className="rounded-[24px] bg-lime-light p-4">
                 <div className="flex items-start gap-2">
@@ -161,7 +168,7 @@ function Review() {
               <div className="rounded-[20px] border-[1.5px] border-card-border bg-card p-3">
                 <div className="flex items-center gap-2">
                   <div className="flex min-w-0 flex-1 flex-wrap gap-2">
-                    {market.map((m) => (
+                    {supermarket.map((m) => (
                       <button
                         key={m.id}
                         type="button"
@@ -175,12 +182,12 @@ function Review() {
                   </div>
                   <IconBtn
                     label="أضف غرض للمقاضي"
-                    onClick={() => setEditing(editing === "market" ? null : "market")}
+                    onClick={() => setEditing(editing === "supermarket" ? null : "supermarket")}
                   >
                     <Pencil className="size-4" />
                   </IconBtn>
                 </div>
-                {editing === "market" && <MarketInput value={marketText} onChange={setMarketText} onAdd={addMarket} />}
+                {editing === "supermarket" && <MarketInput value={marketText} onChange={setMarketText} onAdd={addMarket} />}
               </div>
             )}
           </section>

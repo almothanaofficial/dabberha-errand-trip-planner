@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { Link, type LinkProps } from "@tanstack/react-router";
-import { ArrowLeft, Coffee, Gift, Pill, ShoppingBag, ShoppingCart } from "lucide-react";
+import { ArrowLeft, Coffee, Croissant, Gift, Pill, ShoppingCart } from "lucide-react";
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from "react";
 
 import type { Cat } from "@/lib/planner";
@@ -124,7 +124,7 @@ export function Sheet({
   );
 }
 
-export const CAT_ICONS = { gift: Gift, coffee: Coffee, market: ShoppingCart, pharmacy: Pill, other: ShoppingBag };
+export const CAT_ICONS = { gift: Gift, coffee: Coffee, supermarket: ShoppingCart, pharmacy: Pill, bakery: Croissant };
 
 export function CatIcon({ cat, className }: { cat: Cat; className?: string }) {
   const Icon = CAT_ICONS[cat];
@@ -170,5 +170,13 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
         />
       </span>
     </button>
+  );
+}
+
+export function Loading() {
+  return (
+    <div className="grid min-h-dvh place-items-center" role="status" aria-label="نحمّل">
+      <div className="size-10 animate-spin rounded-full border-4 border-card-border border-t-primary motion-reduce:animate-none" />
+    </div>
   );
 }

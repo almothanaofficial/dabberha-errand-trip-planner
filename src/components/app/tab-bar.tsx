@@ -2,15 +2,13 @@ import { Link } from "@tanstack/react-router";
 import { Home, Plus, User, Wallet } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { useApp } from "@/state/app-store";
 
 export const TAB_PATHS = ["/home", "/today", "/trips", "/account"];
 
 export function TabBar() {
-  const { tripIndex } = useApp();
   const tabs = [
     { to: "/home", label: "الرئيسية", Icon: Home },
-    { to: tripIndex === null ? "/new" : "/today", label: "دبّر مشوار", Icon: Plus },
+    { to: "/today", label: "دبّر مشوار", Icon: Plus },
     { to: "/trips", label: "رحلاتك", Icon: Wallet },
     { to: "/account", label: "حسابي", Icon: User },
   ] as const;

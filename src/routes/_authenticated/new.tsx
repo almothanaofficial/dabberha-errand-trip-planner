@@ -1,15 +1,18 @@
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { ChevronDown, Clock, LocateFixed, MapPin, Scale, Sparkles, Tag, Wallet, Zap } from "lucide-react";
 import { useRef, useState } from "react";
+import { toast } from "sonner";
 
 import { Btn, Card, IconBtn, ScreenHeader, Sheet, StickyFooter } from "@/components/app/ui";
 import { digitsOnly, parseNum, toAr } from "@/lib/format";
+import { catalogQuery, profileQuery } from "@/lib/db";
 import { canReview, type Priority } from "@/lib/planner";
 import { seo } from "@/lib/seo";
 import { cn } from "@/lib/utils";
 import { EXAMPLE_TEXT, useApp } from "@/state/app-store";
 
-export const Route = createFileRoute("/new")({
+export const Route = createFileRoute("/_authenticated/new")({
   head: () => seo("وش مشاويرك اليوم؟", "اكتب مشاويرك وميزانيتك ووقتك، ونرتّبها لك في رحلة وحدة."),
   component: NewTrip,
 });
@@ -105,6 +108,27 @@ function NewTrip() {
   const navigate = useNavigate();
   const [askLocation, setAskLocation] = useState(false);
   const startRef = useRef<HTMLInputElement>(null);
+  const { data: catalog } = useQuery(catalogQuery);
+  const { data: profile } = useQuery(profileQuery);
+
+  // Uses the device location for this trip only; falls back to the saved home.
+  const locate = () => {
+    setAskLocation(false);
+    const fallback = () => {
+      patchDraft({
+        start: `البيت · ${profile?.home_label ?? "حي النرجس"}`,
+        originLat: profile?.home_lat ?? null,
+        originLng: profile?.home_lng ?? null,
+      });
+      toast("ما قدرنا نحدد موقعك، بنبدأ من بيتك");
+    };
+    if (!("geolocation" in navigator)) return fallback();
+    navigator.geolocation.getCurrentPosition(
+      (pos) => patchDraft({ start: "موقعك الحالي", originLat: pos.coords.latitude, originLng: pos.coords.longitude }),
+      fallback,
+      { timeout: 8000, maximumAge: 60_000 },
+    );
+  };
 
   const ready = canReview({
     text: draft.text,
@@ -169,7 +193,7 @@ function NewTrip() {
               ref={startRef}
               aria-label="من وين بتبدأ؟"
               value={draft.start}
-              onChange={(e) => patchDraft({ start: e.target.value })}
+              onChange={(e) => patchDraft({ start: e.target.value, originLat: null, originLng: null })}
               placeholder="اكتب الحي أو حدّد موقعك"
               className={cn(fieldClass, "h-[54px] min-w-0 flex-1")}
             />
@@ -207,9 +231,10 @@ function NewTrip() {
 
       <StickyFooter>
         <Btn
-          disabled={!ready}
+          disabled={!ready || !catalog}
           onClick={() => {
-            app.understand();
+            if (!catalog) return;
+            app.understand(catalog.products);
             navigate({ to: "/review" });
           }}
         >
@@ -225,10 +250,7 @@ function NewTrip() {
       >
         <div className="space-y-3">
           <Btn
-            onClick={() => {
-              patchDraft({ start: `موقعك الحالي · ${app.home}` });
-              setAskLocation(false);
-            }}
+            onClick={locate}
           >
             اسمح بالموقع
           </Btn>

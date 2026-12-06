@@ -1,33 +1,54 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Heart, Home, Pencil } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
 import { Btn, Card, CatIcon, Chip, Sheet } from "@/components/app/ui";
+import { supabase } from "@/integrations/supabase/client";
+import { favoritesQuery, profileQuery, removeFavorite, updateHome, useRun } from "@/lib/db";
 import { num } from "@/lib/format";
-import { CATS } from "@/lib/planner";
+import { findNeighbourhood, NEIGHBOURHOODS } from "@/lib/places";
+import { asCat, CATS } from "@/lib/planner";
 import { seo } from "@/lib/seo";
 import { useApp } from "@/state/app-store";
 
-export const Route = createFileRoute("/account")({
+export const Route = createFileRoute("/_authenticated/account")({
   head: () => seo("حسابي", "موقع بيتك ومحلاتك المفضلة."),
   component: Account,
 });
 
+const ROLE_LABEL: Record<string, string> = { employee: "موظف", student: "طالب" };
+
 function Account() {
   const app = useApp();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const run = useRun();
+  const { data: profile } = useQuery(profileQuery);
+  const { data: favs = [] } = useQuery(favoritesQuery);
   const [editHome, setEditHome] = useState(false);
-  const [homeText, setHomeText] = useState(app.home);
+  const [homeText, setHomeText] = useState("");
+
+  const signOut = async () => {
+    await qc.cancelQueries();
+    qc.clear();
+    await supabase.auth.signOut();
+    app.resetDraft();
+    navigate({ to: "/", replace: true });
+  };
 
   return (
     <main className="space-y-4 px-5 pb-28 pt-8">
       <header className="flex items-center gap-3">
         <span className="grid size-14 shrink-0 place-items-center rounded-full bg-primary text-2xl font-bold text-lime" aria-hidden>
-          {app.name.charAt(0)}
+          {profile?.name?.charAt(0)}
         </span>
         <div>
-          <h1 className="text-[22px] font-bold">{app.name}</h1>
-          <p className="text-sm text-muted-foreground">موظفة · الرياض</p>
+          <h1 className="text-[22px] font-bold">{profile?.name}</h1>
+          <p className="text-sm text-muted-foreground">
+            {[ROLE_LABEL[profile?.role ?? ""], profile?.city].filter(Boolean).join(" · ")}
+          </p>
         </div>
       </header>
 
@@ -36,12 +57,12 @@ function Account() {
         <div className="mt-2 flex items-center gap-3">
           <Home className="size-5 shrink-0" aria-hidden />
           <div className="min-w-0 flex-1">
-            <div className="truncate font-bold">البيت · {app.home}</div>
+            <div className="truncate font-bold">البيت · حي {profile?.home_label}</div>
             <div className="text-xs text-muted-foreground">تبدأ منه رحلاتك وترجع له</div>
           </div>
           <Chip
             onClick={() => {
-              setHomeText(app.home);
+              setHomeText(profile?.home_label ?? "");
               setEditHome(true);
             }}
           >
@@ -53,27 +74,26 @@ function Account() {
       <Card>
         <div className="flex items-baseline justify-between">
           <h2 className="text-[17px] font-bold">محلاتك المفضلة</h2>
-          <span className="text-xs text-muted-foreground">{num(app.favs.length)} محلات</span>
+          <span className="text-xs text-muted-foreground">{num(favs.length)} محلات</span>
         </div>
-        {app.favs.length === 0 ? (
+        {favs.length === 0 ? (
           <p className="py-4 text-sm text-muted-foreground">ما عندك محلات مفضلة للحين.</p>
         ) : (
           <ul className="mt-1 divide-y divide-card-border">
-            {app.favs.map((f) => (
+            {favs.map((f) => (
               <li key={f.id} className="flex items-center gap-3 py-3">
                 <span className="grid size-9 shrink-0 place-items-center rounded-[12px] bg-soft">
-                  <CatIcon cat={f.cat} />
+                  <CatIcon cat={asCat(f.category)} />
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-bold">{f.name} (تجريبي)</div>
-                  <div className="text-xs text-muted-foreground">{CATS[f.cat].short}</div>
+                  <div className="text-xs text-muted-foreground">{CATS[asCat(f.category)].short}</div>
                 </div>
                 <button
                   type="button"
                   aria-label={`شيل ${f.name} من مفضلتك`}
-                  onClick={() => {
-                    app.toggleFav(f);
-                    toast("شلنا المحل من مفضلتك");
+                  onClick={async () => {
+                    if (await run(() => removeFavorite(f.id))) toast("شلنا المحل من مفضلتك");
                   }}
                   className="grid size-11 shrink-0 place-items-center rounded-full bg-primary text-lime"
                 >
@@ -88,24 +108,32 @@ function Account() {
         </p>
       </Card>
 
-      <Link to="/" className="flex min-h-11 items-center justify-center text-[15px] font-bold text-destructive">
+      <button type="button" onClick={signOut} className="flex min-h-11 w-full items-center justify-center text-[15px] font-bold text-destructive">
         تسجيل الخروج
-      </Link>
+      </button>
 
       <Sheet open={editHome} onOpenChange={setEditHome} title="غيّر موقع البيت" description="اكتب اسم الحي اللي تبدأ منه رحلاتك.">
         <input
           aria-label="اسم الحي"
+          list="account-hoods"
           value={homeText}
           onChange={(e) => setHomeText(e.target.value)}
           className="h-[54px] w-full rounded-[18px] border-[1.5px] border-border bg-card px-4 text-base outline-hidden focus:border-primary"
         />
+        <datalist id="account-hoods">
+          {NEIGHBOURHOODS.map((n) => (
+            <option key={n.name} value={n.name} />
+          ))}
+        </datalist>
         <Btn
           className="mt-4"
           disabled={!homeText.trim()}
-          onClick={() => {
-            app.setHome(homeText.trim());
-            setEditHome(false);
-            toast("حدّثنا موقع البيت");
+          onClick={async () => {
+            const label = homeText.trim().replace(/^حي\s+/, "");
+            if (await run(() => updateHome(label, findNeighbourhood(label)))) {
+              setEditHome(false);
+              toast("حدّثنا موقع البيت");
+            }
           }}
         >
           احفظ

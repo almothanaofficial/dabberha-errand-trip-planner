@@ -13,6 +13,7 @@ import { useRouterState } from "@tanstack/react-router";
 
 import { Toaster } from "@/components/ui/sonner";
 import { TabBar, TAB_PATHS } from "@/components/app/tab-bar";
+import { supabase } from "@/integrations/supabase/client";
 import { AppProvider } from "@/state/app-store";
 
 import appCss from "../styles.css?url";
@@ -143,6 +144,19 @@ function RootComponent() {
     nav.current = { path, index, dir: index < nav.current.index ? "back" : "fwd" };
   }
   const showTabs = TAB_PATHS.includes(path);
+  const router = useRouter();
+
+  // The one place that reacts to signing in or out.
+  useEffect(() => {
+    const { data } = supabase.auth.onAuthStateChange((event) => {
+      if (event !== "SIGNED_IN" && event !== "SIGNED_OUT" && event !== "USER_UPDATED") return;
+      router.invalidate();
+      if (event === "SIGNED_OUT") return;
+      queryClient.invalidateQueries();
+      if (router.state.location.pathname === "/auth") router.navigate({ to: "/home", replace: true });
+    });
+    return () => data.subscription.unsubscribe();
+  }, [router, queryClient]);
 
   return (
     <QueryClientProvider client={queryClient}>

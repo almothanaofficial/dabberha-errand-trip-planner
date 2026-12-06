@@ -1,22 +1,80 @@
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, ArrowLeft, Heart, Map as MapIcon, Navigation, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { MapArt, routePoints } from "@/components/app/map-art";
-import { Btn, btnClass, Card, CatIcon, Chip, DemoBadge, EmptyState, Sheet } from "@/components/app/ui";
+import { Btn, btnClass, Card, CatIcon, Chip, DemoBadge, EmptyState, Loading, Sheet } from "@/components/app/ui";
+import {
+  addFavorite,
+  catalogQuery,
+  currentTripQuery,
+  favoritesQuery,
+  postponeStop,
+  profileQuery,
+  removeFavorite,
+  removeStop,
+  replaceStop,
+  setTripTime,
+  startTrip,
+  useRun,
+  type Trip,
+  type TripStop,
+} from "@/lib/db";
 import { dur, durLong, minutesWord, num, sar, stopsWord, toAr } from "@/lib/format";
-import { CATS, checkPlan, STORES, storesFor, type Stop, type Store } from "@/lib/planner";
+import {
+  asCat,
+  candidates,
+  CATS,
+  checkPlan,
+  DEMO_CENTER,
+  matchProducts,
+  normalize,
+  quote,
+  todayISO,
+  toStop,
+  whyLine,
+  type Catalog,
+  type LatLng,
+  type Priority,
+  type Quote,
+} from "@/lib/planner";
 import { seo } from "@/lib/seo";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app-store";
 
-export const Route = createFileRoute("/plan")({
+export const Route = createFileRoute("/_authenticated/plan")({
   head: () => seo("دبّرناها لك!", "خطة مشوارك: المحطات، التكلفة المتوقعة، والمدة كلها."),
   component: PlanScreen,
 });
 
-const mapsUrl = (q: string) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${q} الرياض`)}`;
+const mapsUrl = (stops: TripStop[]) =>
+  `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(stops.map((s) => `${s.lat},${s.lng}`).join(" "))}`;
+
+const originOf = (trip: Trip): LatLng =>
+  trip.origin_lat !== null && trip.origin_lng !== null ? { lat: trip.origin_lat, lng: trip.origin_lng } : DEMO_CENTER;
+
+const labelOf = (trip: Trip, stop: TripStop) =>
+  trip.trip_items
+    .filter((i) => i.category === stop.category)
+    .map((i) => i.label)
+    .join(stop.category === "supermarket" ? " و" : "، ") || CATS[asCat(stop.category)].short;
+
+/** Quotes for every store that could replace this stop, priced for this trip's items. */
+function quotesFor(trip: Trip, stop: TripStop, catalog: Catalog, radiusKm: number, everywhere = false): Quote[] {
+  const cat = asCat(stop.category);
+  const index = trip.trip_stops.findIndex((s) => s.id === stop.id);
+  const prev = trip.trip_stops[index - 1];
+  const from = prev && prev.lat !== null && prev.lng !== null ? { lat: prev.lat, lng: prev.lng } : originOf(trip);
+  const items = trip.trip_items
+    .filter((i) => i.category === stop.category)
+    .map((i) => ({ productId: (catalog.products.find((p) => p.name_ar === i.label) ?? matchProducts(i.label, catalog.products)[0])?.id ?? null }));
+  const stores = everywhere ? catalog.stores.filter((s) => s.category === cat) : candidates(cat, originOf(trip), radiusKm, catalog);
+  return stores.map((s) => quote(s, items, from, catalog, todayISO()));
+}
+
+const priorityOf = (trip: Trip): Priority => (trip.priority === "fast" || trip.priority === "cheap" ? trip.priority : "balanced");
 
 function Radio({ on }: { on: boolean }) {
   return (
@@ -29,7 +87,11 @@ function Radio({ on }: { on: boolean }) {
 function PlanScreen() {
   const app = useApp();
   const navigate = useNavigate();
-  const [editing, setEditing] = useState<Stop | null>(null);
+  const run = useRun();
+  const { data: trip, isPending } = useQuery(currentTripQuery);
+  const { data: favs = [] } = useQuery(favoritesQuery);
+  const { data: catalog } = useQuery(catalogQuery);
+  const [editing, setEditing] = useState<TripStop | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
 
   useEffect(() => {
@@ -38,12 +100,13 @@ function PlanScreen() {
     return () => clearTimeout(timer);
   }, [flash]);
 
-  const { stops } = app;
-  if (!stops || stops.length === 0) {
+  if (isPending) return <Loading />;
+  if (!trip || trip.trip_stops.length === 0) {
     return <EmptyState text="ما عندك خطة للحين. اكتب مشاويرك وندبّرها لك." to="/new" cta="دبّر مشوار جديد" />;
   }
-  const check = checkPlan(stops, app.budget, app.available);
-  if (check.overTime) return <ShortTime stops={stops} />;
+  const stops = trip.trip_stops;
+  const check = checkPlan(stops, trip.budget_sar, trip.time_min);
+  if (check.overTime && trip.status === "planned") return <ShortTime trip={trip} />;
 
   return (
     <main className="flex min-h-dvh flex-col px-5">
@@ -52,7 +115,7 @@ function PlanScreen() {
         <DemoBadge />
         <span className="flex-1" />
         <Link
-          to="/review"
+          to="/home"
           aria-label="ارجع"
           className="grid size-11 shrink-0 place-items-center rounded-full border-[1.5px] border-card-border bg-card"
         >
@@ -88,24 +151,25 @@ function PlanScreen() {
         </div>
       </div>
       <p className="mt-3 text-center text-xs text-muted-foreground">
-        {stopsWord(stops.length)} · {num(check.km)} كم · يبقى لك {minutesWord(check.remainingMin)}
+        {stopsWord(stops.length)} · {num(trip.distance_km)} كم · يبقى لك {minutesWord(Math.max(0, check.remainingMin))}
       </p>
 
       <ol className="mt-4 space-y-3">
         {stops.map((stop, i) => {
-          const fav = app.favs.some((f) => f.id === stop.id);
+          const fav = favs.find((f) => f.place_id === stop.place_id);
           return (
-            <li key={stop.stopId}>
-              <Card className={cn("flex gap-3", flash === stop.stopId && "flash-lime")}>
+            <li key={stop.id}>
+              <Card className={cn("flex gap-3", flash === stop.id && "flash-lime")}>
                 <span className="grid size-9 shrink-0 place-items-center rounded-full bg-lime text-base font-bold">{toAr(i + 1)}</span>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <CatIcon cat={stop.cat} className="size-3.5" />
-                    <span className="truncate">{stop.label}</span>
+                    <CatIcon cat={asCat(stop.category)} className="size-3.5" />
+                    <span className="truncate">{labelOf(trip, stop)}</span>
                   </div>
                   <h2 className="text-[19px] font-bold leading-snug">{stop.name}</h2>
                   <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                    {sar(stop.price)} تقريبًا · محدّث اليوم · {minutesWord(stop.visit)} زيارة · {minutesWord(stop.drive)} طريق
+                    {sar(stop.est_cost_sar)}
+                    {stop.is_approx ? " تقريبًا" : ""} · محدّث اليوم · {minutesWord(stop.visit_min)} زيارة · {minutesWord(stop.drive_min)} طريق
                   </p>
                   <p className="mt-2 text-sm leading-relaxed">{stop.why}</p>
                 </div>
@@ -113,18 +177,25 @@ function PlanScreen() {
                   <Chip aria-label={`عدّل محطة ${stop.name}`} onClick={() => setEditing(stop)}>
                     <Pencil className="size-3.5" aria-hidden /> عدّل
                   </Chip>
-                  <button
-                    type="button"
-                    aria-pressed={fav}
-                    aria-label={fav ? `شيل ${stop.name} من مفضلتك` : `احفظ ${stop.name} في مفضلتك`}
-                    onClick={() => toast(app.toggleFav(stop) ? "حفظنا المحل في مفضلتك" : "شلنا المحل من مفضلتك")}
-                    className={cn(
-                      "grid size-11 place-items-center rounded-full border-[1.5px]",
-                      fav ? "border-primary bg-primary text-lime" : "border-card-border bg-card",
-                    )}
-                  >
-                    <Heart className="size-5" fill={fav ? "currentColor" : "none"} />
-                  </button>
+                  {stop.place_id && (
+                    <button
+                      type="button"
+                      aria-pressed={!!fav}
+                      aria-label={fav ? `شيل ${stop.name} من مفضلتك` : `احفظ ${stop.name} في مفضلتك`}
+                      onClick={async () => {
+                        const placeId = stop.place_id;
+                        if (!placeId) return;
+                        const ok = await run(() => (fav ? removeFavorite(fav.id) : addFavorite(placeId, stop.name, stop.category)));
+                        if (ok) toast(fav ? "شلنا المحل من مفضلتك" : "حفظنا المحل في مفضلتك");
+                      }}
+                      className={cn(
+                        "grid size-11 place-items-center rounded-full border-[1.5px]",
+                        fav ? "border-primary bg-primary text-lime" : "border-card-border bg-card",
+                      )}
+                    >
+                      <Heart className="size-5" fill={fav ? "currentColor" : "none"} />
+                    </button>
+                  )}
                 </div>
               </Card>
             </li>
@@ -132,34 +203,38 @@ function PlanScreen() {
         })}
       </ol>
 
-      <Chip className="mt-4 self-start" onClick={() => navigate({ to: "/planning" })}>
+      <Chip
+        className="mt-4 self-start"
+        disabled={!catalog}
+        onClick={() => {
+          if (!catalog) return;
+          app.loadFromTrip(trip, catalog.products);
+          navigate({ to: "/planning" });
+        }}
+      >
         <RefreshCw className="size-4" aria-hidden /> خلّنا نرتّبها من جديد
       </Chip>
 
-      <MapArt h={270} points={routePoints(stops.map((s) => s.cat), "wide")} className="mt-4 rounded-[24px]" />
+      <MapArt h={270} points={routePoints(stops.map((s) => asCat(s.category)), "wide")} className="mt-4 rounded-[24px]" />
 
       <div className="sticky bottom-0 z-10 -mx-5 mt-4 space-y-3 bg-linear-to-t from-background from-80% to-transparent px-5 pb-5 pt-6">
         <Btn
-          onClick={() => {
-            app.setTripIndex(0);
-            navigate({ to: "/drive" });
+          onClick={async () => {
+            if (await run(() => startTrip(trip.id))) navigate({ to: "/drive" });
           }}
         >
           <Navigation className="size-5" aria-hidden /> يلا ننطلق
         </Btn>
-        <a
-          href={mapsUrl(stops.map((s) => s.name).join(" "))}
-          target="_blank"
-          rel="noreferrer"
-          className={btnClass("secondary", "font-medium")}
-        >
+        <a href={mapsUrl(stops)} target="_blank" rel="noreferrer" className={btnClass("secondary", "font-medium")}>
           <MapIcon className="size-5" aria-hidden /> افتح الرحلة في قوقل ماب
         </a>
       </div>
 
-      {editing && (
+      {editing && catalog && (
         <EditSheet
+          trip={trip}
           stop={editing}
+          catalog={catalog}
           onClose={() => setEditing(null)}
           onDone={(id) => {
             setEditing(null);
@@ -172,57 +247,73 @@ function PlanScreen() {
   );
 }
 
-function EditSheet({ stop, onClose, onDone }: { stop: Stop; onClose: () => void; onDone: (flashId?: string) => void }) {
-  const app = useApp();
-  const [picked, setPicked] = useState(stop.id);
+function EditSheet({
+  trip,
+  stop,
+  catalog,
+  onClose,
+  onDone,
+}: {
+  trip: Trip;
+  stop: TripStop;
+  catalog: Catalog;
+  onClose: () => void;
+  onDone: (flashId?: string) => void;
+}) {
+  const run = useRun();
+  const { data: favs = [] } = useQuery(favoritesQuery);
+  const radius = useQuery(profileQuery).data?.default_radius_km ?? 7;
+  const [picked, setPicked] = useState(stop.place_id);
   const [custom, setCustom] = useState("");
 
-  const known = storesFor(stop.cat);
-  const current: Store[] = known.some((s) => s.id === stop.id) ? [] : [stop];
-  const favIds = app.favs.map((f) => f.id);
-  const options = [...current, ...known].sort((a, b) => Number(favIds.includes(b.id)) - Number(favIds.includes(a.id)));
+  const favIds = favs.map((f) => f.place_id);
+  const isFav = (q: Quote) => !!q.store.place_id && favIds.includes(q.store.place_id);
+  const quotes = quotesFor(trip, stop, catalog, radius);
+  const options = [...quotes].sort((a, b) => Number(isFav(b)) - Number(isFav(a)));
 
-  const confirm = () => {
-    const name = custom.trim();
+  const confirm = async () => {
+    const name = normalize(custom);
+    let chosen: Quote | undefined;
+    let pool = quotes;
     if (name) {
-      // Typed store: the nearest branch, keeping this stop's estimate.
-      app.replaceStop(stop.stopId, {
-        id: `custom-${name}`,
-        cat: stop.cat,
-        name: `${name} · أقرب فرع`,
-        price: stop.price,
-        visit: stop.visit,
-        drive: 8,
-        why: "المحل اللي اخترته بنفسك، أقرب فرع على طريقك.",
-      });
-    } else {
-      const store = options.find((o) => o.id === picked);
-      if (store && store.id !== stop.id) {
-        const { id, cat, name: storeName, price, visit, drive, why } = store;
-        app.replaceStop(stop.stopId, { id, cat, name: storeName, price, visit, drive, why });
+      // Typed store name: the nearest branch of it, wherever it is.
+      pool = quotesFor(trip, stop, catalog, radius, true);
+      chosen = pool
+        .filter((q) => normalize(q.store.name).includes(name) || (q.store.chain && normalize(q.store.chain).includes(name)))
+        .sort((a, b) => a.km - b.km)[0];
+      if (!chosen) {
+        toast.error("ما لقينا محل بهالاسم قريب منك");
+        return;
       }
+    } else {
+      chosen = options.find((o) => o.store.place_id === picked);
     }
-    onDone(stop.stopId);
+    if (!chosen || chosen.store.place_id === stop.place_id) {
+      onClose();
+      return;
+    }
+    const next = toStop(chosen, whyLine(chosen, pool, priorityOf(trip), isFav(chosen)));
+    if (await run(() => replaceStop(trip.id, stop.id, next))) onDone(stop.id);
   };
 
   return (
     <Sheet
       open
       onOpenChange={(o) => !o && onClose()}
-      title={`بدّل محطة ${CATS[stop.cat].short}`}
+      title={`بدّل محطة ${CATS[asCat(stop.category)].short}`}
       description="مفضلتك أول، وبعدها أماكن قريبة على طريقك."
     >
       <div role="radiogroup" aria-label="المحلات المتاحة" className="space-y-2">
         {options.map((o) => {
-          const on = !custom.trim() && picked === o.id;
+          const on = !custom.trim() && picked === o.store.place_id;
           return (
             <button
-              key={o.id}
+              key={o.store.id}
               type="button"
               role="radio"
               aria-checked={on}
               onClick={() => {
-                setPicked(o.id);
+                setPicked(o.store.place_id);
                 setCustom("");
               }}
               className={cn(
@@ -233,12 +324,13 @@ function EditSheet({ stop, onClose, onDone }: { stop: Stop; onClose: () => void;
               <Radio on={on} />
               <span className="min-w-0 flex-1">
                 <span className="block font-bold">
-                  {o.name}
-                  {o.id === stop.id && " · الحالي"}
+                  {o.store.name}
+                  {o.store.place_id === stop.place_id && " · الحالي"}
                 </span>
                 <span className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                  {sar(o.price)} تقريبًا · {minutesWord(o.visit + o.drive)}
-                  {favIds.includes(o.id) && (
+                  {sar(o.total)}
+                  {o.approx ? " تقريبًا" : ""} · {minutesWord(o.visit + o.drive)}
+                  {isFav(o) && (
                     <span className="rounded-full bg-lime-light px-2 py-0.5 font-bold text-foreground">♥ من مفضلتك</span>
                   )}
                 </span>
@@ -263,9 +355,8 @@ function EditSheet({ stop, onClose, onDone }: { stop: Stop; onClose: () => void;
         <Btn
           variant="danger"
           className="font-medium"
-          onClick={() => {
-            app.removeStop(stop.stopId);
-            onDone();
+          onClick={async () => {
+            if (await run(() => removeStop(trip.id, stop.id))) onDone();
           }}
         >
           <Trash2 className="size-4" aria-hidden /> ما أبيها، احذف المحطة
@@ -279,31 +370,35 @@ function EditSheet({ stop, onClose, onDone }: { stop: Stop; onClose: () => void;
 }
 
 /** 08ب: the plan needs more time than the user has. */
-function ShortTime({ stops }: { stops: Stop[] }) {
-  const app = useApp();
-  const check = checkPlan(stops, app.budget, app.available);
+function ShortTime({ trip }: { trip: Trip }) {
+  const run = useRun();
+  const { data: catalog } = useQuery(catalogQuery);
+  const radius = useQuery(profileQuery).data?.default_radius_km ?? 7;
+  const stops = trip.trip_stops;
+  const check = checkPlan(stops, trip.budget_sar, trip.time_min);
   const over = -check.remainingMin;
-  const closer = STORES.find((s) => s.id === "m2");
-  const market = stops.find((s) => s.cat === "market");
 
-  const options: { id: string; label: string; apply: () => void }[] = [];
+  const options: { id: string; label: string; apply: () => Promise<unknown> }[] = [];
   if (stops.length > 1) {
-    for (const s of stops.filter((x) => x.cat !== "market")) {
+    for (const s of stops.filter((x) => x.category !== "supermarket")) {
       options.push({
-        id: `postpone-${s.stopId}`,
-        label: `أجّل ${CATS[s.cat].the} · توفّر ${dur(s.visit + s.drive)}`,
-        apply: () => app.postponeStop(s.stopId),
+        id: `postpone-${s.id}`,
+        label: `أجّل ${CATS[asCat(s.category)].the} · توفّر ${dur(s.visit_min + s.drive_min)}`,
+        apply: () => postponeStop(trip.id, s, labelOf(trip, s)),
       });
     }
   }
-  if (market && closer && market.id !== closer.id) {
-    const saved = market.visit + market.drive - closer.visit - closer.drive;
-    const diff = closer.price - market.price;
-    if (saved > 0) {
+  const market = stops.find((s) => s.category === "supermarket");
+  if (market && catalog) {
+    const quotes = quotesFor(trip, market, catalog, radius);
+    const closer = [...quotes].sort((a, b) => a.visit + a.drive - (b.visit + b.drive))[0];
+    const saved = closer ? market.visit_min + market.drive_min - closer.visit - closer.drive : 0;
+    if (closer && closer.store.place_id !== market.place_id && saved > 0) {
+      const diff = Math.round((closer.total - market.est_cost_sar) * 100) / 100;
       options.push({
         id: "closer",
         label: `اختار سوبرماركت أقرب · توفّر ${dur(saved)} والسعر ${diff >= 0 ? "+" : "−"}${sar(Math.abs(diff))}`,
-        apply: () => app.replaceStop(market.stopId, closer),
+        apply: () => replaceStop(trip.id, market.id, toStop(closer, whyLine(closer, quotes, "fast", false))),
       });
     }
   }
@@ -311,7 +406,7 @@ function ShortTime({ stops }: { stops: Stop[] }) {
   options.push({
     id: "more-time",
     label: `زِد وقتك ${minutesWord(extra)}`,
-    apply: () => app.setExtraMin((m) => m + extra),
+    apply: () => setTripTime(trip.id, trip.time_min + extra),
   });
 
   const [picked, setPicked] = useState(options[0]?.id ?? "more-time");
@@ -322,7 +417,7 @@ function ShortTime({ stops }: { stops: Stop[] }) {
       <header className="flex items-center gap-2 pt-6">
         <h1 className="flex-1 text-[26px] font-bold leading-tight">الوقت ما يكفي</h1>
         <Link
-          to="/review"
+          to="/home"
           aria-label="ارجع"
           className="grid size-11 shrink-0 place-items-center rounded-full border-[1.5px] border-card-border bg-card"
         >
@@ -332,7 +427,7 @@ function ShortTime({ stops }: { stops: Stop[] }) {
       <section className="mt-4 rounded-[24px] bg-lime-light p-5">
         <h2 className="text-xl font-bold">وقتك ما يكفي كل المشاوير</h2>
         <p className="mt-1 text-sm leading-relaxed">
-          الخطة تحتاج {dur(check.minutes)} وعندك {durLong(app.available)}
+          الخطة تحتاج {dur(check.minutes)} وعندك {durLong(trip.time_min)}
         </p>
       </section>
       <h2 className="mt-6 text-[17px] font-bold">وش تأجّل أو تشيل؟</h2>
@@ -359,9 +454,8 @@ function ShortTime({ stops }: { stops: Stop[] }) {
       </div>
       <div className="mt-auto pt-6">
         <Btn
-          onClick={() => {
-            choice?.apply();
-            toast("حدّثنا الخطة");
+          onClick={async () => {
+            if (choice && (await run(choice.apply))) toast("حدّثنا الخطة");
           }}
         >
           حدّث الخطة
@@ -370,3 +464,4 @@ function ShortTime({ stops }: { stops: Stop[] }) {
     </main>
   );
 }
+

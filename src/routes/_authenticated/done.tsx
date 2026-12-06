@@ -1,14 +1,15 @@
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
-import { Btn, Card, EmptyState } from "@/components/app/ui";
+import { Btn, Card, EmptyState, Loading } from "@/components/app/ui";
+import { currentTripQuery, finishTrip, useRun } from "@/lib/db";
 import { digitsOnly, dur, parseNum, sar, stopsWord, toAr } from "@/lib/format";
-import { checkPlan } from "@/lib/planner";
 import { seo } from "@/lib/seo";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app-store";
 
-export const Route = createFileRoute("/done")({
+export const Route = createFileRoute("/_authenticated/done")({
   head: () => seo("خلّصت مشاويرك!", "ملخص رحلتك: الوقت، الباقي من ميزانيتك، وكم صرفت فعلًا."),
   component: Done,
 });
@@ -16,14 +17,22 @@ export const Route = createFileRoute("/done")({
 function Done() {
   const app = useApp();
   const navigate = useNavigate();
-  const cost = app.stops?.reduce((t, s) => t + s.price, 0) ?? 0;
-  const [spent, setSpent] = useState(toAr(cost));
+  const run = useRun();
+  const { data: trip, isPending } = useQuery(currentTripQuery);
+  const [spent, setSpent] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  if (!app.stops || app.stops.length === 0) {
+  // Prefill with our estimate once the trip has loaded.
+  useEffect(() => {
+    if (trip && spent === null) setSpent(toAr(Math.round(trip.est_cost_sar)));
+  }, [trip, spent]);
+
+  if (isPending) return <Loading />;
+  if (!trip || trip.status !== "in_progress") {
     return <EmptyState text="ما فيه رحلة نحفظها." to="/home" cta="ارجع للرئيسية" />;
   }
-  const check = checkPlan(app.stops, app.budget, app.available);
-  const left = app.budget - parseNum(spent);
+  const value = spent ?? "";
+  const left = trip.budget_sar - parseNum(value);
 
   return (
     <main className="flex min-h-dvh flex-col px-5 pb-5 pt-16 text-center">
@@ -32,13 +41,13 @@ function Done() {
       </span>
       <h1 className="mt-6 text-[28px] font-bold">خلّصت مشاويرك!</h1>
       <p className="mt-2 text-sm text-muted-foreground">
-        {stopsWord(app.stops.length)} في رحلة وحدة، والباقي من وقتك لك.
+        {stopsWord(trip.trip_stops.length)} في رحلة وحدة، والباقي من وقتك لك.
       </p>
 
       <div className="mt-6 grid grid-cols-2 gap-3">
         <Card>
           <div className="text-xs text-muted-foreground">وقت الرحلة</div>
-          <div className="mt-1 text-xl font-bold">{dur(check.minutes)}</div>
+          <div className="mt-1 text-xl font-bold">{dur(trip.total_minutes)}</div>
         </Card>
         <Card>
           <div className="text-xs text-muted-foreground">الباقي من ميزانيتك</div>
@@ -55,7 +64,7 @@ function Done() {
           <input
             aria-label="كم صرفت فعلًا؟"
             inputMode="numeric"
-            value={spent}
+            value={value}
             onChange={(e) => setSpent(digitsOnly(e.target.value).slice(0, 6))}
             className="h-full min-w-0 flex-1 bg-transparent text-lg font-bold outline-hidden"
           />
@@ -68,9 +77,14 @@ function Done() {
 
       <div className="mt-auto pt-6">
         <Btn
-          onClick={() => {
-            app.finishTrip(parseNum(spent));
-            navigate({ to: "/home" });
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            if (await run(() => finishTrip(trip, parseNum(value)))) {
+              app.resetDraft();
+              navigate({ to: "/home" });
+            }
+            setBusy(false);
           }}
         >
           احفظ وارجع للرئيسية

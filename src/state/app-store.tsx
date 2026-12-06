@@ -1,87 +1,55 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
 
-import { parseNum } from "@/lib/format";
+import { parseNum, toAr } from "@/lib/format";
 import {
+  asCat,
   availableMinutes,
-  buildPlan,
-  CATS,
+  matchProducts,
   parseErrands,
-  STORES,
   uid,
-  type Cat,
   type Item,
   type Priority,
-  type Stop,
-  type Store,
+  type ProductRow,
 } from "@/lib/planner";
 
 export const EXAMPLE_TEXT = "أبي أشتري هدية لأمي، وأمر على كوفي، وآخذ حليب وبيض وخبز للبيت.";
 
+/** The request being written, before it becomes a saved trip. */
 export interface Draft {
   text: string;
   budget: string;
   hours: string;
   minutes: string;
   start: string;
+  /** set when the start point came from the device or a saved trip */
+  originLat: number | null;
+  originLng: number | null;
   priority: Priority;
 }
 
-export interface Reminder {
-  label: string;
-  date: string;
-  text: string;
+const emptyDraft: Draft = {
+  text: "", budget: "٣٠٠", hours: "٢", minutes: "٠", start: "", originLat: null, originLng: null, priority: "balanced",
+};
+
+interface TripLike {
+  raw_text: string;
+  budget_sar: number;
+  time_min: number;
+  priority: string;
+  origin_label: string | null;
+  origin_lat: number | null;
+  origin_lng: number | null;
+  trip_items: { category: string; label: string }[];
 }
-
-export interface TripRecord {
-  id: string;
-  date: string;
-  cats: string;
-  stops: number;
-  cost: number;
-  minutes: number;
-  spend: Partial<Record<Cat, number>>;
-  isNew?: boolean;
-}
-
-export interface Expense {
-  id: string;
-  title: string;
-  amount: number;
-  cat: Cat;
-  when: string;
-  source: "bank" | "manual";
-}
-
-const emptyDraft: Draft = { text: "", budget: "٣٠٠", hours: "٢", minutes: "٠", start: "", priority: "balanced" };
-
-const seedTrips: TripRecord[] = [
-  { id: "t1", date: "٤ ديسمبر", cats: "هدية، كوفي، مقاضي", stops: 3, cost: 140, minutes: 95, spend: {} },
-  { id: "t2", date: "٢٩ نوفمبر", cats: "مقاضي، صيدلية", stops: 2, cost: 185, minutes: 70, spend: {} },
-  { id: "t3", date: "٢٢ نوفمبر", cats: "كوفي، هدية", stops: 2, cost: 110, minutes: 55, spend: {} },
-];
-
-const BANK_ROWS: Expense[] = [
-  { id: "b1", title: "سوبرماركت الحي", amount: 64.5, cat: "market", when: "اليوم ١٠:٢٤ ص", source: "bank" },
-  { id: "b2", title: "كوفي على الطريق", amount: 18, cat: "coffee", when: "أمس ٤:١٠ م", source: "bank" },
-];
 
 function useAppState() {
-  const [name] = useState("نورة");
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [items, setItems] = useState<Item[]>([]);
   const [marketOpen, setMarketOpen] = useState(false);
-  const [stops, setStops] = useState<Stop[] | null>(null);
-  const [extraMin, setExtraMin] = useState(0);
-  const [favs, setFavs] = useState<Store[]>(() => STORES.filter((s) => ["g2", "c1", "m1"].includes(s.id)));
-  const [reminder, setReminder] = useState<Reminder | null>({ label: "الكوفي", date: "٤ ديسمبر", text: "أمر على كوفي" });
-  const [tripIndex, setTripIndex] = useState<number | null>(null);
-  const [trips, setTrips] = useState<TripRecord[]>(seedTrips);
-  const [manual, setManual] = useState<Expense[]>([]);
   const [autoOn, setAutoOn] = useState(false);
-  const [home, setHome] = useState("حي النرجس");
 
   const budget = parseNum(draft.budget);
-  const available = availableMinutes(parseNum(draft.hours), parseNum(draft.minutes)) + extraMin;
+  const available = availableMinutes(parseNum(draft.hours), parseNum(draft.minutes));
 
   const patchDraft = useCallback((p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p })), []);
 
@@ -93,97 +61,44 @@ function useAppState() {
   }, []);
 
   const understand = useCallback(
-    (text?: string) => {
-      const parsed = parseErrands(text ?? draft.text);
+    (products: ProductRow[], text?: string) => {
+      const parsed = parseErrands(text ?? draft.text, products);
       setItems(parsed.items);
       setMarketOpen(parsed.marketOpen);
     },
     [draft.text],
   );
 
-  const makePlan = useCallback(() => {
-    setStops(buildPlan(items, draft.priority));
-    setExtraMin(0);
-    setTripIndex(null);
-  }, [items, draft.priority]);
-
-  const replaceStop = useCallback((stopId: string, store: Store) => {
-    setStops((list) => list?.map((s) => (s.stopId === stopId ? { ...s, ...store } : s)) ?? null);
+  /** Refills the request from a saved trip, to repeat it or plan it again. */
+  const loadFromTrip = useCallback((trip: TripLike, products: ProductRow[]) => {
+    setDraft({
+      text: trip.raw_text,
+      budget: toAr(trip.budget_sar),
+      hours: toAr(Math.floor(trip.time_min / 60)),
+      minutes: toAr(trip.time_min % 60),
+      start: trip.origin_label ?? "",
+      originLat: trip.origin_lat,
+      originLng: trip.origin_lng,
+      priority: trip.priority === "fast" || trip.priority === "cheap" ? trip.priority : "balanced",
+    });
+    const list = trip.trip_items.map((i) => {
+      const cat = asCat(i.category);
+      const product = cat === "supermarket" ? products.find((p) => p.name_ar === i.label) ?? matchProducts(i.label, products)[0] : undefined;
+      return { id: uid(cat), cat, label: i.label, productId: product?.id ?? null };
+    });
+    setItems(list);
+    setMarketOpen(list.some((i) => i.cat === "supermarket"));
   }, []);
 
-  const removeStop = useCallback((stopId: string) => {
-    setStops((list) => list?.filter((s) => s.stopId !== stopId) ?? null);
+  const resetDraft = useCallback(() => {
+    setDraft(emptyDraft);
+    setItems([]);
+    setMarketOpen(false);
   }, []);
-
-  const postponeStop = useCallback(
-    (stopId: string) => {
-      const stop = stops?.find((s) => s.stopId === stopId);
-      if (!stop) return;
-      setReminder({ label: CATS[stop.cat].the, date: "اليوم", text: stop.label });
-      removeStop(stopId);
-    },
-    [stops, removeStop],
-  );
-
-  /** Returns true when the store was added, false when removed. */
-  const toggleFav = useCallback(
-    (store: Store) => {
-      const exists = favs.some((f) => f.id === store.id);
-      const { id, cat, name: storeName, price, visit, drive, why } = store;
-      setFavs((list) =>
-        exists ? list.filter((f) => f.id !== id) : [...list, { id, cat, name: storeName, price, visit, drive, why }],
-      );
-      return !exists;
-    },
-    [favs],
-  );
-
-  const finishTrip = useCallback(
-    (actual: number) => {
-      if (!stops) return;
-      const cost = stops.reduce((t, s) => t + s.price, 0);
-      const ratio = cost > 0 ? actual / cost : 1;
-      const spend: Partial<Record<Cat, number>> = {};
-      for (const s of stops) {
-        const key: Cat = s.cat === "other" ? "market" : s.cat;
-        spend[key] = (spend[key] ?? 0) + Math.round(s.price * ratio);
-      }
-      setTrips((list) => [
-        {
-          id: uid("trip"),
-          date: "اليوم",
-          cats: stops.map((s) => CATS[s.cat].short).join("، "),
-          stops: stops.length,
-          cost: actual,
-          minutes: stops.reduce((t, s) => t + s.visit + s.drive, 0),
-          spend,
-          isNew: true,
-        },
-        ...list,
-      ]);
-      setStops(null);
-      setTripIndex(null);
-      setItems([]);
-      setMarketOpen(false);
-      setDraft(emptyDraft);
-    },
-    [stops],
-  );
-
-  const addExpense = useCallback((amount: number, cat: Cat) => {
-    setManual((list) => [
-      { id: uid("exp"), title: CATS[cat].short, amount, cat, when: "اليوم", source: "manual" },
-      ...list,
-    ]);
-  }, []);
-
-  const expenses = useMemo(() => [...manual, ...(autoOn ? BANK_ROWS : [])], [manual, autoOn]);
 
   return {
-    name, draft, patchDraft, addToDraft, items, setItems, marketOpen, setMarketOpen, understand,
-    stops, makePlan, replaceStop, removeStop, postponeStop, budget, available, extraMin, setExtraMin,
-    favs, toggleFav, reminder, setReminder, tripIndex, setTripIndex, trips, finishTrip,
-    expenses, manual, addExpense, autoOn, setAutoOn, home, setHome,
+    draft, patchDraft, addToDraft, items, setItems, marketOpen, setMarketOpen, understand,
+    loadFromTrip, resetDraft, budget, available, autoOn, setAutoOn,
   };
 }
 

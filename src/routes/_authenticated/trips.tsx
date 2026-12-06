@@ -1,55 +1,59 @@
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { ArrowDown, Delete, MessageSquareText, Plus } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
 import { Btn, Card, CatIcon, Sheet, Switch } from "@/components/app/ui";
-import { dur, num, sar, stopsWord, toAr } from "@/lib/format";
-import { CATS, type Cat } from "@/lib/planner";
+import { addExpense, doneTripsQuery, expensesQuery, useRun } from "@/lib/db";
+import { dayLabel, dur, num, sar, stopsWord, toAr } from "@/lib/format";
+import { asCat, CATS, type Cat } from "@/lib/planner";
 import { seo } from "@/lib/seo";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app-store";
 
-export const Route = createFileRoute("/trips")({
+export const Route = createFileRoute("/_authenticated/trips")({
   head: () => seo("رحلاتك ومصاريفك", "شوف كم صرفت في مشاويرك، وين راحت فلوسك، وآخر رحلاتك."),
   component: Trips,
 });
 
 type Period = "month" | "last" | "all";
-type SpendCat = "market" | "gift" | "coffee" | "pharmacy";
-const SPEND_CATS: SpendCat[] = ["market", "gift", "coffee", "pharmacy"];
+const BASE_CATS: Cat[] = ["supermarket", "gift", "coffee", "pharmacy"];
+const TILE_CATS: Cat[] = ["supermarket", "coffee", "gift", "pharmacy"];
 const PERIODS: { id: Period; label: string }[] = [
   { id: "month", label: "هالشهر" },
   { id: "last", label: "الشهر اللي فات" },
   { id: "all", label: "كل الوقت" },
 ];
-const BASE: Record<Period, { saved: number; trips: number; stops: number; hours: number; cats: Record<SpendCat, number> }> = {
-  month: { saved: 310, trips: 12, stops: 34, hours: 9, cats: { market: 620, gift: 310, coffee: 190, pharmacy: 120 } },
-  last: { saved: 240, trips: 9, stops: 27, hours: 7, cats: { market: 500, gift: 220, coffee: 160, pharmacy: 100 } },
-  all: { saved: 1380, trips: 51, stops: 148, hours: 38, cats: { market: 2700, gift: 1300, coffee: 900, pharmacy: 560 } },
-};
-const asSpendCat = (c: Cat): SpendCat => (c === "other" ? "market" : c);
+const SOURCE_TAG: Record<string, string> = { shortcut: "من رسالة البنك", manual: "يدوي", trip_estimate: "من رحلة" };
+
+/** Whether a date falls in the chosen period (calendar months). */
+function inPeriod(iso: string, period: Period, now = new Date()) {
+  if (period === "all") return true;
+  const d = new Date(iso);
+  const months = (now.getFullYear() - d.getFullYear()) * 12 + now.getMonth() - d.getMonth();
+  return months === (period === "month" ? 0 : 1);
+}
 
 function Trips() {
   const app = useApp();
+  const { data: allExpenses = [] } = useQuery(expensesQuery);
+  const { data: allTrips = [] } = useQuery(doneTripsQuery);
   const [period, setPeriod] = useState<Period>("month");
   const [shortcut, setShortcut] = useState(false);
   const [adding, setAdding] = useState(false);
 
-  const base = BASE[period];
-  const cats = { ...base.cats };
-  let tripCount = base.trips;
-  let stopCount = base.stops;
-  if (period !== "last") {
-    for (const e of app.manual) cats[asSpendCat(e.cat)] += e.amount;
-    for (const t of app.trips.filter((x) => x.isNew)) {
-      tripCount += 1;
-      stopCount += t.stops;
-      for (const c of SPEND_CATS) cats[c] += t.spend[c] ?? 0;
-    }
-  }
-  const total = SPEND_CATS.reduce((t, c) => t + cats[c], 0);
-  const max = Math.max(...SPEND_CATS.map((c) => cats[c]), 1);
+  const expenses = allExpenses.filter((e) => inPeriod(e.spent_at, period));
+  const trips = allTrips.filter((t) => inPeriod(t.created_at, period));
+  const byCat = new Map<Cat, number>();
+  for (const e of expenses) byCat.set(asCat(e.category), (byCat.get(asCat(e.category)) ?? 0) + e.amount_sar);
+  const shownCats = byCat.has("bakery") ? [...BASE_CATS, "bakery" as const] : BASE_CATS;
+  const total = expenses.reduce((t, e) => t + e.amount_sar, 0);
+  const max = Math.max(...shownCats.map((c) => byCat.get(c) ?? 0), 1);
+  // Saved = what was left of each finished trip's budget and time.
+  const savedSar = trips.reduce((t, x) => t + Math.max(0, x.budget_sar - (x.actual_cost_sar ?? x.est_cost_sar)), 0);
+  const savedMin = trips.reduce((t, x) => t + Math.max(0, x.time_min - x.total_minutes), 0);
+  const stopCount = trips.reduce((t, x) => t + x.trip_stops.length, 0);
 
   return (
     <main className="space-y-4 px-5 pb-28 pt-8">
@@ -76,16 +80,16 @@ function Trips() {
       <section className="rounded-[24px] bg-primary p-5 text-primary-foreground">
         <div className="text-xs opacity-80">صرفت في مشاويرك</div>
         <div className="mt-1 text-[40px] font-bold leading-tight">
-          {num(total)} <span className="text-base font-medium opacity-80">ر.س</span>
+          {num(Math.round(total))} <span className="text-base font-medium opacity-80">ر.س</span>
         </div>
         <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-lime px-3 py-1 text-xs font-bold text-foreground">
-          <ArrowDown className="size-3.5" aria-hidden /> وفّرت {sar(base.saved)} مع دبّرها
+          <ArrowDown className="size-3.5" aria-hidden /> وفّرت {sar(Math.round(savedSar))} مع دبّرها
         </span>
         <div className="mt-4 grid grid-cols-3 gap-2 text-center">
           {[
-            [num(tripCount), "رحلة"],
+            [num(trips.length), "رحلة"],
             [num(stopCount), "محطة"],
-            [`${num(base.hours)} س`, "وقت وفّرته"],
+            [dur(savedMin), "وقت وفّرته"],
           ].map(([value, label]) => (
             <div key={label} className="rounded-[16px] bg-primary-foreground/10 py-2.5">
               <div className="text-lg font-bold">{value}</div>
@@ -101,7 +105,7 @@ function Trips() {
           <span className="text-xs text-muted-foreground">حسب النوع</span>
         </div>
         <ul className="mt-3 space-y-3">
-          {SPEND_CATS.map((c, i) => (
+          {shownCats.map((c, i) => (
             <li key={c} className="flex items-center gap-3">
               <span className="grid size-9 shrink-0 place-items-center rounded-[12px] bg-soft">
                 <CatIcon cat={c} />
@@ -109,12 +113,12 @@ function Trips() {
               <div className="min-w-0 flex-1">
                 <div className="flex justify-between text-sm">
                   <span className="font-medium">{CATS[c].short}</span>
-                  <span className="font-bold">{sar(cats[c])}</span>
+                  <span className="font-bold">{sar(Math.round(byCat.get(c) ?? 0))}</span>
                 </div>
                 <div className="mt-1.5 h-2 rounded-full bg-soft">
                   <div
                     className={cn("h-full rounded-full", i === 0 ? "bg-primary" : "bg-lime")}
-                    style={{ width: `${(cats[c] / max) * 100}%` }}
+                    style={{ width: `${((byCat.get(c) ?? 0) / max) * 100}%` }}
                   />
                 </div>
               </div>
@@ -147,25 +151,25 @@ function Trips() {
         </Btn>
       </section>
 
-      {app.expenses.length > 0 && (
+      {expenses.length > 0 && (
         <Card>
           <h2 className="text-[17px] font-bold">آخر مصاريفك</h2>
           <ul className="mt-1 divide-y divide-card-border">
-            {app.expenses.map((e) => (
+            {expenses.slice(0, 8).map((e) => (
               <li key={e.id} className="flex items-center gap-3 py-3">
                 <span className="grid size-9 shrink-0 place-items-center rounded-[12px] bg-soft">
-                  <CatIcon cat={e.cat} />
+                  <CatIcon cat={asCat(e.category)} />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="truncate font-bold">{e.title}</div>
+                  <div className="truncate font-bold">{e.merchant ?? CATS[asCat(e.category)].short}</div>
                   <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                    {e.when}
-                    <span className={cn("rounded-full px-2 py-0.5 font-bold text-foreground", e.source === "bank" ? "bg-lime-light" : "bg-soft")}>
-                      {e.source === "bank" ? "من رسالة البنك" : "يدوي"}
+                    {dayLabel(e.spent_at)}
+                    <span className={cn("rounded-full px-2 py-0.5 font-bold text-foreground", e.source === "shortcut" ? "bg-lime-light" : "bg-soft")}>
+                      {SOURCE_TAG[e.source] ?? "يدوي"}
                     </span>
                   </div>
                 </div>
-                <span className="shrink-0 font-bold">{sar(e.amount)}</span>
+                <span className="shrink-0 font-bold">{sar(e.amount_sar)}</span>
               </li>
             ))}
           </ul>
@@ -174,16 +178,19 @@ function Trips() {
 
       <Card>
         <h2 className="text-[17px] font-bold">آخر رحلاتك</h2>
+        {trips.length === 0 && <p className="py-4 text-sm text-muted-foreground">ما عندك رحلات في هالفترة.</p>}
         <ul className="mt-1 divide-y divide-card-border">
-          {app.trips.map((t) => (
+          {trips.slice(0, 10).map((t) => (
             <li key={t.id} className="flex items-center gap-3 py-3">
               <div className="min-w-0 flex-1">
-                <div className="truncate font-bold">{t.cats}</div>
+                <div className="truncate font-bold">
+                  {[...new Set(t.trip_stops.map((s) => CATS[asCat(s.category)].short))].join("، ")}
+                </div>
                 <div className="text-xs text-muted-foreground">
-                  {t.date} · {stopsWord(t.stops)} · {dur(t.minutes)}
+                  {dayLabel(t.created_at)} · {stopsWord(t.trip_stops.length)} · {dur(t.total_minutes)}
                 </div>
               </div>
-              <span className="shrink-0 font-bold">{sar(t.cost)}</span>
+              <span className="shrink-0 font-bold">{sar(t.actual_cost_sar ?? t.est_cost_sar)}</span>
             </li>
           ))}
         </ul>
@@ -234,9 +241,9 @@ function Trips() {
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "del"];
 
 function AddExpense({ onClose }: { onClose: () => void }) {
-  const app = useApp();
+  const run = useRun();
   const [amount, setAmount] = useState("");
-  const [cat, setCat] = useState<SpendCat>("market");
+  const [cat, setCat] = useState<Cat>("supermarket");
   const value = Number(amount);
   const valid = amount !== "" && value > 0;
 
@@ -255,7 +262,7 @@ function AddExpense({ onClose }: { onClose: () => void }) {
         <span className="text-lg text-muted-foreground">ر.س</span>
       </div>
       <div role="radiogroup" aria-label="نوع المصروف" className="mt-3 grid grid-cols-4 gap-2">
-        {SPEND_CATS.map((c) => (
+        {TILE_CATS.map((c) => (
           <button
             key={c}
             type="button"
@@ -288,10 +295,11 @@ function AddExpense({ onClose }: { onClose: () => void }) {
       <Btn
         className="mt-4"
         disabled={!valid}
-        onClick={() => {
-          app.addExpense(value, cat);
-          toast("حفظنا المصروف");
-          onClose();
+        onClick={async () => {
+          if (await run(() => addExpense(value, cat))) {
+            toast("حفظنا المصروف");
+            onClose();
+          }
         }}
       >
         {valid ? "احفظ المصروف" : "اكتب المبلغ أول"}

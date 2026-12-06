@@ -25,7 +25,7 @@ const POINTS: MapPoint[] = [
   { x: 70, y: 150 },
   { x: 325, y: 205, cat: "gift" },
   { x: 150, y: 262, cat: "coffee" },
-  { x: 318, y: 345, cat: "market" },
+  { x: 318, y: 345, cat: "supermarket" },
 ];
 
 const LABELS = [
@@ -87,7 +87,7 @@ function Start() {
           <Link to="/home" className={btnClass("primary")}>
             ابدأ <ArrowLeft className="size-5" aria-hidden />
           </Link>
-          <Link to="/home" className="flex min-h-11 items-center justify-center text-[15px] font-bold">
+          <Link to="/auth" className="flex min-h-11 items-center justify-center text-[15px] font-bold">
             عندي حساب؟ سجّل دخول
           </Link>
         </div>
