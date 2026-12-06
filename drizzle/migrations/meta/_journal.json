@@ -8,6 +8,13 @@
       "when": 1796580962080,
       "tag": "0000_dabberha_user_data_and_demo_prices",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796582653168,
+      "tag": "0001_real_plan_fields",
+      "breakpoints": true
     }
   ]
 }

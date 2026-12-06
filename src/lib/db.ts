@@ -3,8 +3,9 @@ import { queryOptions, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { supabase } from "@/integrations/supabase/client";
-import type { Tables } from "@/integrations/supabase/types";
-import { distanceKm, type Catalog, type Item, type LatLng, type PlannedStop, type Priority } from "@/lib/planner";
+import type { Json, Tables } from "@/integrations/supabase/types";
+import type { Catalog, Group, Item, LatLng, Priority } from "@/lib/planner";
+import type { PlanResult, SavedPlan } from "@/lib/route-plan";
 
 export type Profile = Tables<"profiles">;
 export type TripStop = Tables<"trip_stops">;
@@ -115,23 +116,18 @@ export function useRun() {
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-function totalsOf(origin: LatLng | null, stops: { lat: number | null; lng: number | null; est_cost_sar: number; visit_min: number; drive_min: number }[]) {
-  let km = 0;
-  let from = origin;
-  for (const s of stops) {
-    if (s.lat === null || s.lng === null) continue;
-    const here = { lat: s.lat, lng: s.lng };
-    if (from) km += distanceKm(from, here) * 1.4;
-    from = here;
-  }
-  return {
-    est_cost_sar: round2(stops.reduce((t, s) => t + s.est_cost_sar, 0)),
-    total_minutes: stops.reduce((t, s) => t + s.visit_min + s.drive_min, 0),
-    distance_km: Math.round(km * 10) / 10,
-  };
-}
+/** What was found and measured for a trip, kept so edits re-order it without new Maps calls. */
+export const planOf = (trip: { plan: Json | null }): SavedPlan | null =>
+  trip.plan && typeof trip.plan === "object" && !Array.isArray(trip.plan) ? (trip.plan as unknown as SavedPlan) : null;
 
-const stopRow = ({ km: _km, ...stop }: PlannedStop) => stop;
+const totalsRow = (r: PlanResult) => ({
+  est_cost_sar: round2(r.cost),
+  total_minutes: r.totalMin,
+  distance_km: r.distanceKm,
+  return_min: r.returnMin,
+  saved_min: r.savedMin,
+  saved_sar: r.savedSar,
+});
 
 export async function saveProfile(p: {
   name: string;
@@ -166,7 +162,8 @@ export async function createTrip(input: {
   origin: LatLng;
   originLabel: string;
   items: Item[];
-  stops: PlannedStop[];
+  result: PlanResult;
+  plan: SavedPlan;
 }) {
   // Only one trip is open at a time.
   must(await supabase.from("trips").update({ status: "cancelled" }).in("status", ["planned", "in_progress"]).select("id"));
@@ -181,7 +178,8 @@ export async function createTrip(input: {
         origin_lat: input.origin.lat,
         origin_lng: input.origin.lng,
         origin_label: input.originLabel,
-        ...totalsOf(input.origin, input.stops),
+        plan: input.plan as unknown as Json,
+        ...totalsRow(input.result),
       })
       .select("id")
       .single(),
@@ -190,39 +188,53 @@ export async function createTrip(input: {
     must(
       await supabase
         .from("trip_items")
-        .insert(input.items.map((i) => ({ trip_id: trip.id, category: i.cat, label: i.label })))
+        .insert(
+          input.items.map((i) => ({
+            trip_id: trip.id, category: i.cat, label: i.label, brand: i.brand ?? null, max_price: i.maxPrice ?? null, place_hint: i.placeHint ?? null,
+          })),
+        )
         .select("id"),
     );
   }
-  if (input.stops.length) {
-    must(
-      await supabase
-        .from("trip_stops")
-        .insert(input.stops.map((s, i) => ({ ...stopRow(s), trip_id: trip.id, order_index: i })))
-        .select("id"),
-    );
+  await insertStops(trip.id, input.result);
+}
+
+async function insertStops(tripId: string, result: PlanResult) {
+  if (result.stops.length === 0) return;
+  must(
+    await supabase
+      .from("trip_stops")
+      .insert(result.stops.map((s, i) => ({ ...s, trip_id: tripId, order_index: i })))
+      .select("id"),
+  );
+}
+
+/** Replaces a planned trip's stops and totals after an edit or a re-order. */
+export async function applyPlan(tripId: string, result: PlanResult, plan: SavedPlan, patch: { priority?: Priority } = {}) {
+  must(await supabase.from("trip_stops").delete().eq("trip_id", tripId).select("id"));
+  await insertStops(tripId, result);
+  must(
+    await supabase
+      .from("trips")
+      .update({ ...totalsRow(result), plan: plan as unknown as Json, ...patch })
+      .eq("id", tripId)
+      .select("id"),
+  );
+}
+
+/** Removes a group's items from the trip, optionally keeping them as postponed. */
+export async function dropGroups(tripId: string, groups: Group[], postpone: boolean) {
+  for (const g of groups) {
+    if (postpone) {
+      must(
+        await supabase
+          .from("postponed")
+          .insert(g.labels.map((label) => ({ label, category: g.cat, from_trip_id: tripId })))
+          .select("id"),
+      );
+    }
+    must(await supabase.from("trip_items").delete().eq("trip_id", tripId).eq("category", g.cat).in("label", g.labels).select("id"));
   }
-}
-
-export async function refreshTotals(tripId: string) {
-  const trip = one(await supabase.from("trips").select(TRIP_SELECT).eq("id", tripId).single());
-  const origin = trip.origin_lat !== null && trip.origin_lng !== null ? { lat: trip.origin_lat, lng: trip.origin_lng } : null;
-  must(await supabase.from("trips").update(totalsOf(origin, sorted(trip).trip_stops)).eq("id", tripId).select("id"));
-}
-
-export async function replaceStop(tripId: string, stopId: string, stop: PlannedStop) {
-  must(await supabase.from("trip_stops").update(stopRow(stop)).eq("id", stopId).select("id"));
-  await refreshTotals(tripId);
-}
-
-export async function removeStop(tripId: string, stopId: string) {
-  must(await supabase.from("trip_stops").delete().eq("id", stopId).select("id"));
-  await refreshTotals(tripId);
-}
-
-export async function postponeStop(tripId: string, stop: TripStop, label: string) {
-  must(await supabase.from("postponed").insert({ label, category: stop.category, from_trip_id: tripId }).select("id"));
-  await removeStop(tripId, stop.id);
 }
 
 export async function setTripTime(tripId: string, timeMin: number) {

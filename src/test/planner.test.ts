@@ -2,16 +2,16 @@ import { describe, expect, it } from "vitest";
 
 import {
   basketPrice,
-  buildPlan,
   canReview,
   checkPlan,
-  isCheapest,
   nearbyOffers,
   parseErrands,
-  quote,
+  groupItems,
+  itemsFromGroups,
   type Catalog,
   type StoreRow,
 } from "@/lib/planner";
+import { buildOptions, optimize, roughMatrix, matrixNodes, tripMapsUrl, type Place } from "@/lib/route-plan";
 
 const store = (id: string, category: string, lat: number, price_level = 2): StoreRow => ({
   id, name: id, chain: null, category, place_id: id, lat, lng: 46.68, price_level,
@@ -57,28 +57,13 @@ describe("basket price", () => {
     // Store B's egg offer ended in November.
     expect(basketPrice(B, items("بيض"), catalog, TODAY).total).toBe(12);
   });
-
-  it("calls a store the cheapest only when its basket after offers is the lowest", () => {
-    const list = items("حليب وبيض");
-    const during = [A, B].map((s) => quote(s, list, origin, catalog, TODAY));
-    const after = [A, B].map((s) => quote(s, list, origin, catalog, "2026-12-11"));
-    expect(isCheapest(during[0]!, during)).toBe(true); // 21.5 vs 22
-    expect(isCheapest(after[0]!, after)).toBe(false); // 23 vs 22
-  });
 });
 
 describe("planning", () => {
-  it("picks stores within the radius and puts groceries last", () => {
-    const stops = buildPlan({ items: items("هدية وحليب وبيض"), priority: "cheap", origin, radiusKm: 7, catalog, favPlaceIds: [], today: TODAY });
-    expect(stops.map((s) => s.name)).toEqual(["G", "A"]);
-    expect(stops[1]?.why).toContain("الأرخص لطلبك");
-  });
-
-  it("flags a plan over budget or over time", () => {
-    const stops = [{ est_cost_sar: 80, visit_min: 20, drive_min: 7 }, { est_cost_sar: 60, visit_min: 30, drive_min: 8 }];
-    expect(checkPlan(stops, 300, 120)).toMatchObject({ cost: 140, minutes: 65, remainingBudget: 160, remainingMin: 55, overBudget: false, overTime: false });
-    expect(checkPlan(stops, 100, 120).overBudget).toBe(true);
-    expect(checkPlan(stops, 300, 60).overTime).toBe(true);
+  it("warns about budget and time without blocking", () => {
+    expect(checkPlan(140, 65, 300, 120)).toMatchObject({ remainingBudget: 160, remainingMin: 55, overBudget: false, overTime: false });
+    expect(checkPlan(340, 65, 300, 120)).toMatchObject({ remainingBudget: -40, overBudget: true });
+    expect(checkPlan(140, 120, 300, 30).overTime).toBe(true);
   });
 
   it("opens the groceries group with no items when the user only says مقاضي", () => {
@@ -97,5 +82,60 @@ describe("planning", () => {
   it("lists only valid offers from stores within the radius", () => {
     expect(nearbyOffers(catalog, origin, 7, TODAY).map((o) => o.offer.id)).toEqual(["o1"]);
     expect(nearbyOffers(catalog, origin, 7, "2026-12-20")).toHaveLength(0);
+  });
+
+  it("keeps every item the user wrote, with its brand and written price", () => {
+    const parsed = itemsFromGroups(
+      [
+        { category: "bakery", label: "دونات", items: ["دونات"], brand: null, max_price: null, place_hint: null },
+        { category: "coffee", label: "قهوة", items: ["قهوة"], brand: "دنكن", max_price: 15, place_hint: null },
+        { category: "perfume", label: "عطر", items: ["عطر"], brand: null, max_price: null, place_hint: null },
+      ],
+      catalog.products,
+    );
+    expect(parsed.items.map((i) => [i.cat, i.label])).toEqual([["bakery", "دونات"], ["coffee", "قهوة"], ["perfume", "عطر"]]);
+    expect(parsed.items[1]).toMatchObject({ brand: "دنكن", maxPrice: 15 });
+  });
+});
+
+describe("real places", () => {
+  const place = (id: string, lat: number, extra: Partial<Place> = {}): Place => ({
+    id, name: id, lat, lng: 46.68, rating: 4.4, reviews: 200, priceLevel: 2, openNow: true, ...extra,
+  });
+  const plan = (text: string, found: Record<string, Place[]>) => {
+    const groups = groupItems(items(text));
+    const options = Object.fromEntries(groups.map((g) => [g.key, buildOptions(g, found[g.cat] ?? [], origin, 7, catalog, TODAY, 4)]));
+    const matrix = roughMatrix(origin, matrixNodes(options));
+    return { groups, options, result: optimize({ groups, options, matrix, priority: "balanced", favIds: [] }) };
+  };
+
+  it("never picks a place outside the radius on its own", () => {
+    const { options, groups } = plan("هدية", { gift: [place("near", 24.84), place("far", 25.5)] });
+    expect(options[groups[0]!.key]!.map((o) => o.id)).toEqual(["near"]);
+  });
+
+  it("prefers well-rated places, and relaxes the rating only when fewer than two pass", () => {
+    const low = place("low", 24.834, { rating: 3.1 });
+    const strict = plan("هدية", { gift: [low, place("a", 24.84), place("b", 24.845)] });
+    expect(strict.options[strict.groups[0]!.key]!.map((o) => o.id)).not.toContain("low");
+    const relaxed = plan("هدية", { gift: [low, place("a", 24.84)] });
+    expect(relaxed.options[relaxed.groups[0]!.key]!.map((o) => o.id)).toContain("low");
+  });
+
+  it("puts the supermarket last and still plans when a category has nothing nearby", () => {
+    const { result } = plan("حليب وهدية وكوفي", { supermarket: [place("market", 24.834)], gift: [place("gift", 24.85)] });
+    expect(result.stops.map((s) => s.name)).toEqual(["gift", "market"]);
+  });
+
+  it("opens the whole trip in Google Maps with the stops as waypoints", () => {
+    const url = tripMapsUrl(origin, [
+      { lat: 24.84, lng: 46.68, place_id: "P1" },
+      { lat: 24.85, lng: 46.69, place_id: "P2" },
+    ]);
+    expect(url).toContain("origin=24.833,46.68");
+    expect(url).toContain("destination=24.85,46.69");
+    expect(url).toContain("destination_place_id=P2");
+    expect(url).toContain("waypoint_place_ids=P1");
+    expect(url).toContain("travelmode=driving");
   });
 });

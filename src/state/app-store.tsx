@@ -5,7 +5,6 @@ import {
   asCat,
   availableMinutes,
   matchProducts,
-  parseErrands,
   uid,
   type Item,
   type Priority,
@@ -39,14 +38,15 @@ interface TripLike {
   origin_label: string | null;
   origin_lat: number | null;
   origin_lng: number | null;
-  trip_items: { category: string; label: string }[];
+  trip_items: { category: string; label: string; brand: string | null; max_price: number | null; place_hint: string | null }[];
 }
 
 function useAppState() {
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [items, setItems] = useState<Item[]>([]);
   const [marketOpen, setMarketOpen] = useState(false);
-  const [autoOn, setAutoOn] = useState(false);
+  /** a wider search radius the user asked for on this request; null uses their profile's */
+  const [radiusKm, setRadiusKm] = useState<number | null>(null);
 
   const budget = parseNum(draft.budget);
   const available = availableMinutes(parseNum(draft.hours), parseNum(draft.minutes));
@@ -59,15 +59,6 @@ function useAppState() {
       return { ...d, text: base ? `${base}، و${text}.` : `${text}.` };
     });
   }, []);
-
-  const understand = useCallback(
-    (products: ProductRow[], text?: string) => {
-      const parsed = parseErrands(text ?? draft.text, products);
-      setItems(parsed.items);
-      setMarketOpen(parsed.marketOpen);
-    },
-    [draft.text],
-  );
 
   /** Refills the request from a saved trip, to repeat it or plan it again. */
   const loadFromTrip = useCallback((trip: TripLike, products: ProductRow[]) => {
@@ -84,8 +75,9 @@ function useAppState() {
     const list = trip.trip_items.map((i) => {
       const cat = asCat(i.category);
       const product = cat === "supermarket" ? products.find((p) => p.name_ar === i.label) ?? matchProducts(i.label, products)[0] : undefined;
-      return { id: uid(cat), cat, label: i.label, productId: product?.id ?? null };
+      return { id: uid(cat), cat, label: i.label, productId: product?.id ?? null, brand: i.brand, maxPrice: i.max_price, placeHint: i.place_hint };
     });
+    setRadiusKm(null);
     setItems(list);
     setMarketOpen(list.some((i) => i.cat === "supermarket"));
   }, []);
@@ -94,11 +86,12 @@ function useAppState() {
     setDraft(emptyDraft);
     setItems([]);
     setMarketOpen(false);
+    setRadiusKm(null);
   }, []);
 
   return {
-    draft, patchDraft, addToDraft, items, setItems, marketOpen, setMarketOpen, understand,
-    loadFromTrip, resetDraft, budget, available, autoOn, setAutoOn,
+    draft, patchDraft, addToDraft, items, setItems, marketOpen, setMarketOpen,
+    loadFromTrip, resetDraft, budget, available, radiusKm, setRadiusKm,
   };
 }
 

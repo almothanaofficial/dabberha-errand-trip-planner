@@ -8,10 +8,10 @@ export const Route = createFileRoute("/_authenticated")({
   ssr: false,
   beforeLoad: async ({ context, location }) => {
     const { data } = await supabase.auth.getUser();
-    if (!data.user) throw redirect({ to: "/auth" });
+    if (!data.user) throw redirect({ to: "/auth", replace: true });
     // First run: ask for name, role, city and home before anything else.
     const profile = await context.queryClient.ensureQueryData(profileQuery);
-    if (!profile?.name && location.pathname !== "/onboarding") throw redirect({ to: "/onboarding" });
+    if (!profile?.name && location.pathname !== "/onboarding") throw redirect({ to: "/onboarding", replace: true });
     return { user: data.user };
   },
   component: Outlet,

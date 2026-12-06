@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
 import { Heart, Home, Pencil } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -8,9 +9,9 @@ import { Btn, Card, CatIcon, Chip, Sheet } from "@/components/app/ui";
 import { supabase } from "@/integrations/supabase/client";
 import { favoritesQuery, profileQuery, removeFavorite, updateHome, useRun } from "@/lib/db";
 import { num } from "@/lib/format";
-import { findNeighbourhood, NEIGHBOURHOODS } from "@/lib/places";
 import { asCat, CATS } from "@/lib/planner";
 import { seo } from "@/lib/seo";
+import { geocodeText } from "@/lib/trip.functions";
 import { useApp } from "@/state/app-store";
 
 export const Route = createFileRoute("/_authenticated/account")({
@@ -29,6 +30,7 @@ function Account() {
   const { data: favs = [] } = useQuery(favoritesQuery);
   const [editHome, setEditHome] = useState(false);
   const [homeText, setHomeText] = useState("");
+  const locate = useServerFn(geocodeText);
 
   const signOut = async () => {
     await qc.cancelQueries();
@@ -57,7 +59,7 @@ function Account() {
         <div className="mt-2 flex items-center gap-3">
           <Home className="size-5 shrink-0" aria-hidden />
           <div className="min-w-0 flex-1">
-            <div className="truncate font-bold">البيت · حي {profile?.home_label}</div>
+            <div className="truncate font-bold">البيت · {profile?.home_label}</div>
             <div className="text-xs text-muted-foreground">تبدأ منه رحلاتك وترجع له</div>
           </div>
           <Chip
@@ -86,7 +88,7 @@ function Account() {
                   <CatIcon cat={asCat(f.category)} />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="truncate font-bold">{f.name} (تجريبي)</div>
+                  <div className="truncate font-bold">{f.name}</div>
                   <div className="text-xs text-muted-foreground">{CATS[asCat(f.category)].short}</div>
                 </div>
                 <button
@@ -115,22 +117,23 @@ function Account() {
       <Sheet open={editHome} onOpenChange={setEditHome} title="غيّر موقع البيت" description="اكتب اسم الحي اللي تبدأ منه رحلاتك.">
         <input
           aria-label="اسم الحي"
-          list="account-hoods"
           value={homeText}
           onChange={(e) => setHomeText(e.target.value)}
           className="h-[54px] w-full rounded-[18px] border-[1.5px] border-border bg-card px-4 text-base outline-hidden focus:border-primary"
         />
-        <datalist id="account-hoods">
-          {NEIGHBOURHOODS.map((n) => (
-            <option key={n.name} value={n.name} />
-          ))}
-        </datalist>
         <Btn
           className="mt-4"
           disabled={!homeText.trim()}
           onClick={async () => {
-            const label = homeText.trim().replace(/^حي\s+/, "");
-            if (await run(() => updateHome(label, findNeighbourhood(label)))) {
+            const label = homeText.trim();
+            // The neighbourhood is looked up inside the user's city.
+            const query = [label, profile?.city].filter(Boolean).join("، ");
+            const at = (await locate({ data: { query } }).catch(() => ({ at: null }))).at;
+            if (!at) {
+              toast("ما لقينا هالحي، اكتبه بشكل أوضح");
+              return;
+            }
+            if (await run(() => updateHome(label, at))) {
               setEditHome(false);
               toast("حدّثنا موقع البيت");
             }

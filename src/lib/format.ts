@@ -50,6 +50,15 @@ export const durLong = (min: number) => {
   return h <= 10 ? `${num(h)} ساعات` : `${num(h)} ساعة`;
 };
 
+/** The way people say it: نص ساعة / ساعة ونص / ساعتين */
+export const durSpoken = (min: number) => {
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  if (m === 30) return h ? `${durLong(h * 60)} ونص` : "نص ساعة";
+  if (m === 15 && !h) return "ربع ساعة";
+  return durLong(min);
+};
+
 export const stopsWord = (n: number) => {
   if (n === 1) return "محطة وحدة";
   if (n === 2) return "محطتين";

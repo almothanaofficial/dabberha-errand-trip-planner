@@ -1,6 +1,17 @@
-// Trip planning rules over the demo price database. Pure functions: screens fetch rows and display results.
+// Shared trip rules: categories, parsing, the demo price database. Pure functions: screens fetch rows and display results.
+// Choosing real places and their order lives in route-plan.ts.
 
-export type Cat = "gift" | "coffee" | "supermarket" | "pharmacy" | "bakery";
+export type Cat =
+  | "supermarket"
+  | "gift"
+  | "coffee"
+  | "pharmacy"
+  | "bakery"
+  | "clothes"
+  | "perfume"
+  | "electronics"
+  | "restaurant"
+  | "other";
 export type Priority = "fast" | "cheap" | "balanced";
 
 export interface Item {
@@ -8,6 +19,12 @@ export interface Item {
   cat: Cat;
   label: string;
   productId: string | null;
+  /** a shop or brand the user named, e.g. بنده */
+  brand?: string | null;
+  /** a price the user wrote for this item, in SAR */
+  maxPrice?: number | null;
+  /** a place, mall or city the user wants to go to */
+  placeHint?: string | null;
 }
 
 export interface StoreRow {
@@ -59,19 +76,19 @@ export const CATS: Record<Cat, { short: string; group: string; the: string }> = 
   supermarket: { short: "مقاضي", group: "سوبرماركت", the: "المقاضي" },
   pharmacy: { short: "صيدلية", group: "صيدلية", the: "الصيدلية" },
   bakery: { short: "مخبز", group: "مخبز", the: "المخبز" },
+  clothes: { short: "ملابس", group: "محل ملابس", the: "الملابس" },
+  perfume: { short: "عطور", group: "محل عطور", the: "العطر" },
+  electronics: { short: "إلكترونيات", group: "محل إلكترونيات", the: "الإلكترونيات" },
+  restaurant: { short: "مطعم", group: "مطعم", the: "المطعم" },
+  other: { short: "مشوار", group: "مشوار ثاني", the: "المشوار" },
 };
 
 /** Groceries last so they stay cold. */
-export const CAT_ORDER: Cat[] = ["gift", "coffee", "pharmacy", "bakery", "supermarket"];
+export const CAT_ORDER: Cat[] = [
+  "gift", "clothes", "perfume", "electronics", "pharmacy", "other", "restaurant", "coffee", "bakery", "supermarket",
+];
 export const isCat = (v: string): v is Cat => v in CATS;
-export const asCat = (v: string): Cat => (isCat(v) ? v : "supermarket");
-
-/** Centre of the demo area (حي النرجس), used when no location is known. */
-export const DEMO_CENTER: LatLng = { lat: 24.833, lng: 46.68 };
-
-const VISIT_MIN: Record<Cat, number> = { gift: 20, coffee: 15, supermarket: 25, pharmacy: 10, bakery: 10 };
-/** Typical spend per price level for store types that have no product prices. */
-const TYPICAL_SPEND: Record<Cat, number> = { gift: 40, coffee: 12, supermarket: 0, pharmacy: 25, bakery: 12 };
+export const asCat = (v: string): Cat => (isCat(v) ? v : "other");
 
 let seq = 0;
 export const uid = (prefix: string) => `${prefix}-${++seq}`;
@@ -106,23 +123,98 @@ export function matchProducts(text: string, products: ProductRow[]): ProductRow[
   );
 }
 
-/** Turns free text into shopping items grouped by store type. */
+/** What the AI returns for one group of errands. */
+export interface AiGroup {
+  category: string;
+  label: string;
+  items: string[];
+  brand: string | null;
+  max_price: number | null;
+  place_hint: string | null;
+}
+
+/** Turns the understood groups into items; every item the user wrote is kept. */
+export function itemsFromGroups(groups: AiGroup[], products: ProductRow[]): { items: Item[]; marketOpen: boolean } {
+  const items: Item[] = [];
+  let marketOpen = false;
+  for (const g of groups) {
+    const cat = asCat(g.category);
+    const names = g.items.map((n) => n.trim()).filter(Boolean);
+    if (cat === "supermarket") marketOpen = true;
+    if (names.length === 0 && cat !== "supermarket" && g.label.trim()) names.push(g.label.trim());
+    for (const name of names) {
+      const product = cat === "supermarket" ? matchProducts(name, products)[0] : undefined;
+      const label = product?.name_ar ?? name;
+      if (items.some((i) => i.cat === cat && i.label === label && (i.brand ?? null) === g.brand)) continue;
+      items.push({
+        id: uid(cat), cat, label, productId: product?.id ?? null,
+        brand: g.brand?.trim() || null, maxPrice: g.max_price && g.max_price > 0 ? g.max_price : null, placeHint: g.place_hint?.trim() || null,
+      });
+    }
+  }
+  return { items, marketOpen };
+}
+
+const LOCAL_RULES: [RegExp, Cat, string][] = [
+  [/هدي[ةه]|هدايا/, "gift", "هدية"],
+  [/ورد|بوكيه/, "gift", "بوكيه ورد"],
+  [/عطر|عطور|بخور/, "perfume", "عطر"],
+  [/ملابس|ثوب|فستان|عباي|جزم|حذاء|قميص/, "clothes", "ملابس"],
+  [/جوال|شاحن|سماع|لابتوب|كيبل/, "electronics", "إلكترونيات"],
+  [/صيدلي|دوا|بنادول/, "pharmacy", "أغراض الصيدلية"],
+  [/مطعم|غدا|عشا|فطور|برجر|بيتزا|شاورما/, "restaurant", "أكل"],
+  [/كوفي|قهو[ةه](?!\s*(عربي|سعودي))/, "coffee", "قهوة"],
+  [/دونات/, "bakery", "دونات"],
+  [/كرواسون/, "bakery", "كرواسون"],
+  [/كيك/, "bakery", "كيك"],
+  [/مخبز|معجنات/, "bakery", "مخبوزات"],
+];
+
+/** Simple local reading of the text, used when the AI is unavailable and for items added by hand. */
 export function parseErrands(text: string, products: ProductRow[]): { items: Item[]; marketOpen: boolean } {
   const items: Item[] = [];
   const add = (cat: Cat, label: string, productId: string | null = null) =>
     items.push({ id: uid(cat), cat, label, productId });
 
-  if (/هدي[ةه]|هدايا/.test(text)) add("gift", /[لا]أمي|لامي/.test(text) ? "هدية لأمي" : "هدية");
-  if (/ورد|بوكيه/.test(text)) add("gift", "بوكيه ورد");
-  if (/كوفي|قهو[ةه](?!\s*(عربي|سعودي))/.test(text)) add("coffee", "قهوة");
-  if (/صيدلي|دوا|بنادول/.test(text)) add("pharmacy", "أغراض الصيدلية");
-  if (/مخبز|كرواسون|معجنات|كيك/.test(text)) add("bakery", "مخبوزات");
+  for (const [pattern, cat, label] of LOCAL_RULES) {
+    if (pattern.test(text)) add(cat, cat === "gift" && label === "هدية" && /[لا]أمي|لامي/.test(text) ? "هدية لأمي" : label);
+  }
   for (const p of matchProducts(text, products)) add("supermarket", p.name_ar, p.id);
 
   const marketOpen = items.some((i) => i.cat === "supermarket") || /مقاضي|سوبرماركت|بقال/.test(text);
-  // Anything we could not place is a grocery item priced at the category average.
-  if (items.length === 0 && !marketOpen && text.trim()) add("supermarket", text.trim().slice(0, 40));
-  return { items, marketOpen: marketOpen || items.some((i) => i.cat === "supermarket") };
+  // Anything we could not place is kept as its own errand, never dropped.
+  if (items.length === 0 && !marketOpen && text.trim()) add("other", text.trim().slice(0, 40));
+  return { items, marketOpen };
+}
+
+/** Items that go to the same kind of place (and the same named shop or area) are one stop to find. */
+export interface Group {
+  key: string;
+  cat: Cat;
+  labels: string[];
+  productIds: (string | null)[];
+  brand: string | null;
+  maxPrice: number | null;
+  placeHint: string | null;
+}
+
+/** Groups in the order the user wrote them. */
+export function groupItems(items: Item[]): Group[] {
+  const groups: Group[] = [];
+  for (const i of items) {
+    const brand = i.brand ?? null;
+    const placeHint = i.placeHint ?? null;
+    const key = `${i.cat}|${brand ?? ""}|${placeHint ?? ""}`;
+    let g = groups.find((x) => x.key === key);
+    if (!g) {
+      g = { key, cat: i.cat, labels: [], productIds: [], brand, maxPrice: null, placeHint };
+      groups.push(g);
+    }
+    g.labels.push(i.label);
+    g.productIds.push(i.productId);
+    if (i.maxPrice != null) g.maxPrice = (g.maxPrice ?? 0) + i.maxPrice;
+  }
+  return groups;
 }
 
 export const isOfferValid = (o: OfferRow, today: string) => o.valid_from <= today && today <= o.valid_to;
@@ -176,19 +268,6 @@ export function basketPrice(store: StoreRow, items: Pick<Item, "productId">[], c
   return { total: round2(total), approx, offerApplied };
 }
 
-/** Rough spend for store types without product prices, lowered by a valid store-wide offer. */
-export function typicalSpend(store: StoreRow, catalog: Catalog, today: string): Basket {
-  let total = TYPICAL_SPEND[asCat(store.category)] * store.price_level;
-  let offerApplied = false;
-  for (const o of catalog.offers) {
-    if (o.store_id === store.id && o.product_id === null && o.discount_pct && isOfferValid(o, today)) {
-      total *= 1 - o.discount_pct / 100;
-      offerApplied = true;
-    }
-  }
-  return { total: round2(total), approx: true, offerApplied };
-}
-
 export function distanceKm(a: LatLng, b: LatLng) {
   const rad = (d: number) => (d * Math.PI) / 180;
   const h =
@@ -197,134 +276,19 @@ export function distanceKm(a: LatLng, b: LatLng) {
   return 6371 * 2 * Math.asin(Math.sqrt(h));
 }
 
-/** Stores of one type within the radius; all of that type when none are that close. */
-export function candidates(cat: Cat, origin: LatLng, radiusKm: number, catalog: Catalog): StoreRow[] {
-  const all = catalog.stores.filter((s) => s.category === cat);
-  const near = all.filter((s) => distanceKm(origin, s) <= radiusKm);
-  return near.length ? near : all;
-}
-
-export interface Quote extends Basket {
-  store: StoreRow;
-  visit: number;
-  drive: number;
-  km: number;
-}
-
-export function quote(store: StoreRow, items: Pick<Item, "productId">[], from: LatLng, catalog: Catalog, today: string): Quote {
-  const cat = asCat(store.category);
-  const basket = cat === "supermarket" ? basketPrice(store, items, catalog, today) : typicalSpend(store, catalog, today);
-  const km = distanceKm(from, store) * 1.4; // road factor
-  return { ...basket, store, visit: VISIT_MIN[cat], drive: Math.max(3, Math.round(km * 2.4)), km: round2(km) };
-}
-
-export function chooseStore(quotes: Quote[], priority: Priority, favPlaceIds: string[]): Quote | undefined {
-  const time = (q: Quote) => q.visit + q.drive;
-  if (priority === "cheap") return [...quotes].sort((a, b) => a.total - b.total || time(a) - time(b))[0];
-  if (priority === "fast") return [...quotes].sort((a, b) => time(a) - time(b) || a.total - b.total)[0];
-  const minCost = Math.max(1, Math.min(...quotes.map((q) => q.total)));
-  const minTime = Math.max(1, Math.min(...quotes.map(time)));
-  const score = (q: Quote) =>
-    q.total / minCost + time(q) / minTime - (q.store.place_id && favPlaceIds.includes(q.store.place_id) ? 0.15 : 0);
-  return [...quotes].sort((a, b) => score(a) - score(b))[0];
-}
-
-/** "الأرخص لطلبك" only when no candidate store has a lower basket after offers. */
-export const isCheapest = (chosen: Quote, all: Quote[]) => all.every((q) => chosen.total <= q.total);
-
-export interface PlannedStop {
-  category: Cat;
-  place_id: string | null;
-  name: string;
-  lat: number;
-  lng: number;
-  price_level: number;
-  est_cost_sar: number;
-  is_approx: boolean;
-  visit_min: number;
-  drive_min: number;
-  km: number;
-  why: string;
-}
-
-export function whyLine(chosen: Quote, all: Quote[], priority: Priority, isFav: boolean): string {
-  const cat = asCat(chosen.store.category);
-  const tail = cat === "supermarket" ? "، وآخر محطة عشان تبقى باردة." : ".";
-  if (cat === "supermarket" && isCheapest(chosen, all)) {
-    return `الأرخص لطلبك${chosen.offerApplied ? " بعد عرض هالأسبوع" : ""}${tail}`;
-  }
-  if (isFav) return `من محلاتك المفضلة، وعلى طريقك بدون لفّة زيادة${tail}`;
-  if (chosen.offerApplied) return `عليه عرض هالأسبوع، وقريب من طريقك${tail}`;
-  if (priority === "fast") return `أقرب خيار على طريقك${tail}`;
-  if (priority === "cheap") return `أوفر خيار قريب منك${tail}`;
-  return `قريب منك وسعره مناسب${tail}`;
-}
-
-export const toStop = (q: Quote, why: string): PlannedStop => ({
-  category: asCat(q.store.category),
-  place_id: q.store.place_id,
-  name: q.store.name,
-  lat: q.store.lat,
-  lng: q.store.lng,
-  price_level: q.store.price_level,
-  est_cost_sar: q.total,
-  is_approx: q.approx,
-  visit_min: q.visit,
-  drive_min: q.drive,
-  km: q.km,
-  why,
-});
-
-/** One stop per store type, each chosen from the stores near the starting point. */
-export function buildPlan(input: {
-  items: Item[];
-  priority: Priority;
-  origin: LatLng;
-  radiusKm: number;
-  catalog: Catalog;
-  favPlaceIds: string[];
-  today: string;
-}): PlannedStop[] {
-  const stops: PlannedStop[] = [];
-  let from = input.origin;
-  for (const cat of CAT_ORDER) {
-    const items = input.items.filter((i) => i.cat === cat);
-    if (items.length === 0) continue;
-    const here = from;
-    const quotes = candidates(cat, input.origin, input.radiusKm, input.catalog).map((s) =>
-      quote(s, items, here, input.catalog, input.today),
-    );
-    const chosen = chooseStore(quotes, input.priority, input.favPlaceIds);
-    if (!chosen) continue;
-    const isFav = !!chosen.store.place_id && input.favPlaceIds.includes(chosen.store.place_id);
-    stops.push(toStop(chosen, whyLine(chosen, quotes, input.priority, isFav)));
-    from = chosen.store;
-  }
-  return stops;
-}
-
 export const availableMinutes = (hours: number, minutes: number) =>
   Math.max(0, hours) * 60 + Math.max(0, minutes);
 
 export interface PlanCheck {
-  cost: number;
-  minutes: number;
   remainingBudget: number;
   remainingMin: number;
   overBudget: boolean;
   overTime: boolean;
 }
 
-export function checkPlan(
-  stops: { est_cost_sar: number; visit_min: number; drive_min: number }[],
-  budget: number,
-  available: number,
-): PlanCheck {
-  const cost = round2(stops.reduce((t, s) => t + s.est_cost_sar, 0));
-  const minutes = stops.reduce((t, s) => t + s.visit_min + s.drive_min, 0);
+/** Compares the plan with what the user has. Only ever used to warn, never to block. */
+export function checkPlan(cost: number, minutes: number, budget: number, available: number): PlanCheck {
   return {
-    cost,
-    minutes,
     remainingBudget: round2(budget - cost),
     remainingMin: available - minutes,
     overBudget: cost > budget,

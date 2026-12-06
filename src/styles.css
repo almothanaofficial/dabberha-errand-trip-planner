@@ -160,8 +160,10 @@
 @keyframes flash-lime {
   0%, 55% { background-color: var(--lime-light); border-color: var(--lime); }
 }
-.screen-fwd { animation: slide-fwd 0.32s cubic-bezier(0.22, 0.8, 0.3, 1); }
-.screen-back { animation: slide-back 0.32s cubic-bezier(0.22, 0.8, 0.3, 1); }
+/* Each slide runs once and leaves no transform behind. */
+.screen-fwd { animation: slide-fwd 0.32s cubic-bezier(0.22, 0.8, 0.3, 1) 1 both; }
+.screen-back { animation: slide-back 0.32s cubic-bezier(0.22, 0.8, 0.3, 1) 1 both; }
+html, body { overflow-x: hidden; }
 .sheet-content { animation: sheet-up 0.3s cubic-bezier(0.22, 0.8, 0.3, 1); }
 .sheet-overlay { animation: fade-in 0.2s ease-out; }
 .flash-lime { animation: flash-lime 1.4s ease-out; }

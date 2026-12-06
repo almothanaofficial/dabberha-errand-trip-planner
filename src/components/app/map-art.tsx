@@ -2,7 +2,8 @@ import { Home } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { toAr } from "@/lib/format";
-import type { Cat } from "@/lib/planner";
+import { decodePolyline, fitter, thin, type Box } from "@/lib/geo";
+import { asCat, type Cat, type LatLng } from "@/lib/planner";
 import { cn } from "@/lib/utils";
 
 import { CAT_ICONS } from "./ui";
@@ -40,11 +41,14 @@ function pathD(pts: XY[], smooth: boolean) {
   return d;
 }
 
-/** Stylised dark-green map with a lime route. First point is home, the rest are numbered stops. */
+const lineD = (pts: XY[]) => pts.map((p, i) => `${i ? "L" : "M"}${p.x} ${p.y}`).join(" ");
+
+/** Dark-green map with a lime route, drawn from real coordinates. First point is the start, the rest are numbered stops. */
 export function MapArt({
   w = 400,
   h,
   points,
+  legs,
   smooth = false,
   solidUntil,
   active,
@@ -55,6 +59,8 @@ export function MapArt({
   w?: number;
   h: number;
   points: MapPoint[];
+  /** the real road line per leg (start → stop ١ → … → back to the start); pins are joined directly when absent */
+  legs?: XY[][] | undefined;
   smooth?: boolean;
   /** index of the last point reached by the solid line; the rest is dotted */
   solidUntil?: number;
@@ -66,8 +72,9 @@ export function MapArt({
   children?: ReactNode;
 }) {
   const cut = solidUntil ?? points.length - 1;
-  const solid = pathD(points.slice(0, cut + 1), smooth);
-  const dotted = pathD(points.slice(cut), smooth);
+  const solid = legs ? legs.slice(0, cut).map(lineD).join(" ") : pathD(points.slice(0, cut + 1), smooth);
+  const dotted = legs ? legs.slice(cut).map(lineD).join(" ") : pathD(points.slice(cut), smooth);
+  const hasDotted = legs ? cut < legs.length : cut < points.length - 1;
   const blocks: XY[] = [];
   for (let y = -30; y < h; y += 104) for (let x = -30; x < w; x += 104) blocks.push({ x, y });
 
@@ -81,19 +88,14 @@ export function MapArt({
         preserveAspectRatio="xMidYMid slice"
         className="absolute inset-0 size-full"
         role="img"
-        aria-label="خريطة توضيحية لمسار المشوار"
+        aria-label="خريطة مسار المشوار"
       >
         {blocks.map((b) => (
           <rect key={`${b.x}-${b.y}`} x={b.x} y={b.y} width="90" height="90" rx="14" fill="var(--map-block)" opacity="0.55" />
         ))}
-        <g stroke="var(--map-road)" strokeLinecap="round" fill="none" opacity="0.8">
-          <path d={`M-20 ${h * 0.34} L${w + 20} ${h * 0.18}`} strokeWidth="12" />
-          <path d={`M${w * 0.36} -20 L${w * 0.52} ${h + 20}`} strokeWidth="10" />
-          <path d={`M-20 ${h * 0.72} L${w + 20} ${h * 0.86}`} strokeWidth="8" />
-        </g>
         <path d={solid} stroke="var(--lime)" strokeWidth="16" strokeLinecap="round" strokeLinejoin="round" fill="none" opacity="0.22" />
         <path d={solid} stroke="var(--lime)" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" fill="none" />
-        {cut < points.length - 1 && (
+        {hasDotted && (
           <path d={dotted} stroke="var(--lime)" strokeWidth="4" strokeLinecap="round" strokeDasharray="1 10" fill="none" />
         )}
         {points.map((p, i) => (
@@ -122,34 +124,17 @@ export function MapArt({
   );
 }
 
-const LAYOUTS: Record<"wide" | "tall", XY[]> = {
-  wide: [
-    { x: 78, y: 48 },
-    { x: 196, y: 72 },
-    { x: 268, y: 140 },
-    { x: 112, y: 208 },
-    { x: 214, y: 232 },
-    { x: 330, y: 214 },
-  ],
-  tall: [
-    { x: 92, y: 200 },
-    { x: 232, y: 262 },
-    { x: 306, y: 410 },
-    { x: 136, y: 530 },
-    { x: 250, y: 580 },
-    { x: 96, y: 400 },
-  ],
-};
+type Pin = { lat: number | null; lng: number | null; category: string };
 
-/** Places home plus the given stops on a fixed demo layout. */
-export function routePoints(cats: Cat[], layout: "wide" | "tall"): MapPoint[] {
-  const spots = LAYOUTS[layout];
-  const points: MapPoint[] = [];
-  const home = spots[0];
-  if (home) points.push(home);
-  cats.forEach((cat, i) => {
-    const spot = spots[1 + (i % (spots.length - 1))];
-    if (spot) points.push({ ...spot, cat });
-  });
-  return points;
+/** Places the start, the stops and the road line inside the drawing, from their real coordinates. */
+export function routeGeometry(origin: LatLng | null, stops: Pin[], encodedLegs: string[] | null, box: Box): { points: MapPoint[]; legs: XY[][] | undefined } {
+  const pins = stops.filter((s): s is Pin & LatLng => s.lat !== null && s.lng !== null);
+  const start = origin ?? pins[0] ?? null;
+  if (!start) return { points: [], legs: undefined };
+  const lines = encodedLegs && encodedLegs.length === pins.length + 1 ? encodedLegs.map((l) => thin(decodePolyline(l), 120)) : null;
+  const place = fitter([start, ...pins, ...(lines?.flat() ?? [])], box);
+  return {
+    points: [place(start), ...pins.map((p) => ({ ...place(p), cat: asCat(p.category) }))],
+    legs: lines?.map((l) => l.map(place)),
+  };
 }

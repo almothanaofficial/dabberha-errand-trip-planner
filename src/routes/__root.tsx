@@ -139,9 +139,10 @@ function RootComponent() {
   const path = location.pathname;
   const index = location.state.__TSR_index;
   // Going back in history slides the other way.
-  const nav = useRef({ path, index, dir: "fwd" });
+  // A redirect (after sign-in, or a replaced screen) keeps its place in history and lands with no slide.
+  const nav = useRef({ path, index, dir: "none" });
   if (nav.current.path !== path) {
-    nav.current = { path, index, dir: index < nav.current.index ? "back" : "fwd" };
+    nav.current = { path, index, dir: index < nav.current.index ? "back" : index > nav.current.index ? "fwd" : "none" };
   }
   const showTabs = TAB_PATHS.includes(path);
   const router = useRouter();
@@ -162,7 +163,7 @@ function RootComponent() {
     <QueryClientProvider client={queryClient}>
       <AppProvider>
         <div className="relative mx-auto min-h-dvh w-full max-w-[440px] overflow-x-clip bg-background shadow-float">
-          <div key={path} className={nav.current.dir === "back" ? "screen-back" : "screen-fwd"}>
+          <div key={path} className={nav.current.dir === "back" ? "screen-back" : nav.current.dir === "fwd" ? "screen-fwd" : undefined}>
             {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
             <Outlet />
           </div>

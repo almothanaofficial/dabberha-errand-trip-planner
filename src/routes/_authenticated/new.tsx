@@ -1,5 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
 import { ChevronDown, Clock, LocateFixed, MapPin, Scale, Sparkles, Tag, Wallet, Zap } from "lucide-react";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
@@ -7,8 +8,9 @@ import { toast } from "sonner";
 import { Btn, Card, IconBtn, ScreenHeader, Sheet, StickyFooter } from "@/components/app/ui";
 import { digitsOnly, parseNum, toAr } from "@/lib/format";
 import { catalogQuery, profileQuery } from "@/lib/db";
-import { canReview, type Priority } from "@/lib/planner";
+import { canReview, itemsFromGroups, parseErrands, type Priority } from "@/lib/planner";
 import { seo } from "@/lib/seo";
+import { understandRequest } from "@/lib/trip.functions";
 import { cn } from "@/lib/utils";
 import { EXAMPLE_TEXT, useApp } from "@/state/app-store";
 
@@ -111,23 +113,50 @@ function NewTrip() {
   const { data: catalog } = useQuery(catalogQuery);
   const { data: profile } = useQuery(profileQuery);
 
-  // Uses the device location for this trip only; falls back to the saved home.
+  const qc = useQueryClient();
+  const understand = useServerFn(understandRequest);
+  const [busy, setBusy] = useState(false);
+
+  // Uses the device location for this trip only. If that fails: what the user typed, else the saved home.
   const locate = () => {
     setAskLocation(false);
     const fallback = () => {
-      patchDraft({
-        start: `البيت · ${profile?.home_label ?? "حي النرجس"}`,
-        originLat: profile?.home_lat ?? null,
-        originLng: profile?.home_lng ?? null,
-      });
-      toast("ما قدرنا نحدد موقعك، بنبدأ من بيتك");
+      if (draft.start.trim() && draft.originLat === null) {
+        toast("ما قدرنا نحدد موقعك، بنبدأ من الحي اللي كتبته");
+      } else if (profile?.home_lat != null && profile.home_lng != null) {
+        patchDraft({ start: `البيت · ${profile.home_label ?? ""}`, originLat: profile.home_lat, originLng: profile.home_lng });
+        toast("ما قدرنا نحدد موقعك، بنبدأ من بيتك");
+      } else {
+        toast("ما قدرنا نحدد موقعك، اكتب الحي بنفسك");
+        startRef.current?.focus();
+      }
     };
     if (!("geolocation" in navigator)) return fallback();
     navigator.geolocation.getCurrentPosition(
       (pos) => patchDraft({ start: "موقعك الحالي", originLat: pos.coords.latitude, originLng: pos.coords.longitude }),
       fallback,
-      { timeout: 8000, maximumAge: 60_000 },
+      { timeout: 10_000, maximumAge: 60_000, enableHighAccuracy: true },
     );
+  };
+
+  // One AI call per request; the same text is never sent twice in a session.
+  const review = async () => {
+    if (!catalog) return;
+    const text = draft.text.trim();
+    setBusy(true);
+    const answer = await qc
+      .fetchQuery({ queryKey: ["understand", text], queryFn: () => understand({ data: { text } }), staleTime: Infinity, gcTime: Infinity })
+      .catch(() => ({ groups: null }));
+    const parsed = answer.groups ? itemsFromGroups(answer.groups, catalog.products) : parseErrands(text, catalog.products);
+    if (!answer.groups) {
+      qc.removeQueries({ queryKey: ["understand", text] });
+      toast("فهمناها على السريع هالمرة، راجع الأغراض وعدّل اللي تبي");
+    }
+    app.setItems(parsed.items);
+    app.setMarketOpen(parsed.marketOpen);
+    app.setRadiusKm(null);
+    setBusy(false);
+    navigate({ to: "/review" });
   };
 
   const ready = canReview({
@@ -231,14 +260,10 @@ function NewTrip() {
 
       <StickyFooter>
         <Btn
-          disabled={!ready || !catalog}
-          onClick={() => {
-            if (!catalog) return;
-            app.understand(catalog.products);
-            navigate({ to: "/review" });
-          }}
+          disabled={!ready || !catalog || busy}
+          onClick={review}
         >
-          <Sparkles className="size-5" aria-hidden /> راجع طلبي
+          <Sparkles className="size-5" aria-hidden /> {busy ? "نفهم طلبك…" : "راجع طلبي"}
         </Btn>
       </StickyFooter>
 

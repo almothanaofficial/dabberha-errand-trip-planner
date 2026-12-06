@@ -4,7 +4,7 @@ import { ArrowLeft, Check, Plus } from "lucide-react";
 
 import { btnClass, Card, CatIcon, Loading } from "@/components/app/ui";
 import { currentTripQuery } from "@/lib/db";
-import { minutesWord, sar, stopsWord, toAr } from "@/lib/format";
+import { minutesWord, num, sar, stopsWord, toAr } from "@/lib/format";
 import { asCat, CATS } from "@/lib/planner";
 import { seo } from "@/lib/seo";
 import { cn } from "@/lib/utils";
@@ -40,7 +40,7 @@ function Today() {
         </div>
         <h2 className="mt-1 text-2xl font-bold">{next.name}</h2>
         <p className="mt-1 text-sm opacity-85">
-          باقي لك {minutesWord(next.drive_min)} · {toAr((next.drive_min / 2.4).toFixed(1))} كم
+          باقي لك {minutesWord(next.drive_min)} · {num(next.drive_km)} كم
         </p>
         <div className="mt-4 flex gap-1.5" aria-hidden>
           {stops.map((s, i) => (

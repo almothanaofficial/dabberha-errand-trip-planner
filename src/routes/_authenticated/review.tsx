@@ -62,7 +62,7 @@ function Review() {
     const clean = newText.trim();
     if (!clean) return;
     const parsed = parseErrands(clean, products);
-    const fresh: Item[] = parsed.items.length ? parsed.items : [{ id: uid("supermarket"), cat: "supermarket", label: clean, productId: null }];
+    const fresh: Item[] = parsed.items.length || parsed.marketOpen ? parsed.items : [{ id: uid("other"), cat: "other", label: clean, productId: null }];
     setItems((list) => [...list, ...fresh.filter((f) => !list.some((i) => i.cat === f.cat && i.label === f.label))]);
     if (parsed.marketOpen || fresh.some((f) => f.cat === "supermarket")) setMarketOpen(true);
     setNewText("");
@@ -115,7 +115,12 @@ function Review() {
                       </form>
                     ) : (
                       <>
-                        <span className="min-w-0 flex-1 truncate ps-1 text-base font-medium">{item.label}</span>
+                        <span className="min-w-0 flex-1 truncate ps-1 text-base font-medium">
+                          {item.label}
+                          {item.brand ? ` من ${item.brand}` : ""}
+                          {item.placeHint ? ` · ${item.placeHint}` : ""}
+                          {item.maxPrice != null ? ` · بـ ${sar(item.maxPrice)}` : ""}
+                        </span>
                         <IconBtn
                           label={`عدّل ${item.label}`}
                           onClick={() => {

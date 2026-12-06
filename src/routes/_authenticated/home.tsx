@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Card, CatIcon, Chip, DemoBadge, IconBtn } from "@/components/app/ui";
 import { addPostponed, catalogQuery, doneTripsQuery, postponedQuery, profileQuery, removePostponed, useRun } from "@/lib/db";
 import { dayLabel, dur, num, sar, stopsWord, updatedLabel } from "@/lib/format";
-import { asCat, CATS, DEMO_CENTER, nearbyOffers, todayISO } from "@/lib/planner";
+import { asCat, CATS, nearbyOffers, todayISO } from "@/lib/planner";
 import { seo } from "@/lib/seo";
 import { useApp } from "@/state/app-store";
 
@@ -25,8 +25,9 @@ function HomeScreen() {
   const last = useQuery(doneTripsQuery).data?.[0];
   const reminder = postponed[0];
 
-  const home = profile?.home_lat != null && profile.home_lng != null ? { lat: profile.home_lat, lng: profile.home_lng } : DEMO_CENTER;
-  const offers = catalog ? nearbyOffers(catalog, home, profile?.default_radius_km ?? 7, todayISO()) : [];
+  const home = profile?.home_lat != null && profile.home_lng != null ? { lat: profile.home_lat, lng: profile.home_lng } : null;
+  // Offers show only for stores inside the user's radius; with none, the card is hidden.
+  const offers = catalog && home ? nearbyOffers(catalog, home, profile?.default_radius_km ?? 7, todayISO()) : [];
   const updated = catalog?.prices.reduce((max, p) => (p.updated_at > max ? p.updated_at : max), "");
 
   const repeat = () => {
@@ -104,6 +105,7 @@ function HomeScreen() {
         </Card>
       )}
 
+      {offers.length > 0 && (
       <Card>
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
@@ -112,9 +114,6 @@ function HomeScreen() {
           </div>
           <DemoBadge>تجريبية</DemoBadge>
         </div>
-        {catalog && offers.length === 0 && (
-          <p className="py-4 text-sm text-muted-foreground">ما فيه عروض قريبة منك هالأسبوع.</p>
-        )}
         <ul className="mt-2 divide-y divide-card-border">
           {offers.map(({ offer, store, product, price }) => {
             const label = product?.name_ar ?? offer.title_ar;
@@ -152,6 +151,7 @@ function HomeScreen() {
         </ul>
         <p className="pt-1 text-xs text-muted-foreground">اضغط + ونضيفه لمشوارك الجاي.</p>
       </Card>
+      )}
     </main>
   );
 }

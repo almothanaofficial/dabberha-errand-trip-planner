@@ -1,14 +1,17 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
 import { MapPin } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 
 import { MapPicker } from "@/components/app/map-picker";
 import { Btn, Card, Sheet, StickyFooter } from "@/components/app/ui";
 import { profileQuery, saveProfile, useRun } from "@/lib/db";
-import { CITIES, findNeighbourhood, NEIGHBOURHOODS, nearestNeighbourhood } from "@/lib/places";
-import { DEMO_CENTER, type LatLng } from "@/lib/planner";
+import { CITIES } from "@/lib/places";
+import type { LatLng } from "@/lib/planner";
 import { seo } from "@/lib/seo";
+import { geocodeText, neighbourhoodOf } from "@/lib/trip.functions";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/onboarding")({
@@ -30,10 +33,12 @@ function Onboarding() {
   const { data: profile } = useQuery(profileQuery);
   const [name, setName] = useState(profile?.name ?? "");
   const [role, setRole] = useState(profile?.role ?? "");
-  const [city, setCity] = useState(profile?.city ?? "الرياض");
+  const [city, setCity] = useState(profile?.city ?? "");
   const [home, setHome] = useState(profile?.home_label ?? "");
   const [pin, setPin] = useState<LatLng | null>(null);
-  const [pinDraft, setPinDraft] = useState<LatLng>(DEMO_CENTER);
+  const [pinDraft, setPinDraft] = useState<LatLng | null>(null);
+  const locate = useServerFn(geocodeText);
+  const nameAt = useServerFn(neighbourhoodOf);
   const [mapOpen, setMapOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -41,15 +46,21 @@ function Onboarding() {
 
   const save = async () => {
     setBusy(true);
-    const at = pin ?? findNeighbourhood(home);
+    // A typed neighbourhood is looked up inside the chosen city.
+    const at = pin ?? (await locate({ data: { query: `${home.trim()}، ${city}` } }).catch(() => ({ at: null }))).at;
+    if (!at) {
+      toast("ما لقينا هالحي في مدينتك. اكتبه بشكل أوضح أو حدّده على الخريطة");
+      setBusy(false);
+      return;
+    }
     const ok = await run(() =>
       saveProfile({
         name: name.trim(),
         role,
         city,
-        home_label: home.trim().replace(/^حي\s+/, ""),
-        home_lat: at?.lat ?? null,
-        home_lng: at?.lng ?? null,
+        home_label: home.trim(),
+        home_lat: at.lat,
+        home_lng: at.lng,
       }),
     );
     if (ok) {
@@ -69,7 +80,7 @@ function Onboarding() {
           <label htmlFor="name" className="mb-2 block text-[15px] font-bold">
             وش اسمك؟
           </label>
-          <input id="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="مثلًا: نورة" autoComplete="given-name" className={fieldClass} />
+          <input id="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="اسمك الأول" autoComplete="given-name" className={fieldClass} />
         </div>
 
         <div>
@@ -97,14 +108,22 @@ function Onboarding() {
           <label htmlFor="city" className="mb-2 block text-[15px] font-bold">
             مدينتك
           </label>
-          <select id="city" value={city} onChange={(e) => setCity(e.target.value)} className={fieldClass}>
+          <select
+            id="city"
+            value={city}
+            onChange={(e) => {
+              setCity(e.target.value);
+              setPin(null);
+            }}
+            className={fieldClass}
+          >
+            <option value="" disabled>
+              اختار مدينتك
+            </option>
             {CITIES.map((c) => (
               <option key={c}>{c}</option>
             ))}
           </select>
-          {city !== "الرياض" && (
-            <p className="mt-2 text-xs leading-relaxed text-muted-foreground">المحلات والأسعار التجريبية حاليًا في الرياض بس.</p>
-          )}
         </div>
 
         <div>
@@ -114,25 +133,27 @@ function Onboarding() {
           <div className="flex gap-2">
             <input
               id="home"
-              list="hoods"
               value={home}
               onChange={(e) => {
                 setHome(e.target.value);
                 setPin(null);
               }}
-              placeholder="اكتب اسم الحي، مثلًا: النرجس"
+              placeholder="اكتب اسم الحي"
               className={cn(fieldClass, "min-w-0 flex-1")}
             />
-            <datalist id="hoods">
-              {NEIGHBOURHOODS.map((n) => (
-                <option key={n.name} value={n.name} />
-              ))}
-            </datalist>
             <button
               type="button"
               aria-label="حدّد بيتك على الخريطة"
-              onClick={() => {
-                setPinDraft(pin ?? findNeighbourhood(home) ?? DEMO_CENTER);
+              disabled={!city}
+              onClick={async () => {
+                // The map opens on the typed neighbourhood, or the middle of the chosen city.
+                const query = home.trim() ? `${home.trim()}، ${city}` : `${city}، السعودية`;
+                const at = pin ?? (await locate({ data: { query } }).catch(() => ({ at: null }))).at;
+                if (!at) {
+                  toast("ما قدرنا نفتح الخريطة الحين، اكتب اسم الحي");
+                  return;
+                }
+                setPinDraft(at);
                 setMapOpen(true);
               }}
               className={cn(
@@ -156,14 +177,16 @@ function Onboarding() {
       </StickyFooter>
 
       <Sheet open={mapOpen} onOpenChange={setMapOpen} title="حدّد بيتك على الخريطة" description="اضغط على مكان بيتك ونحط الدبوس عليه.">
-        {mapOpen && <MapPicker value={pinDraft} onChange={setPinDraft} />}
+        {mapOpen && pinDraft && <MapPicker value={pinDraft} onChange={setPinDraft} />}
         <Btn
           className="mt-4"
-          onClick={() => {
+          onClick={async () => {
+            if (!pinDraft) return;
             setPin(pinDraft);
-            const near = nearestNeighbourhood(pinDraft);
-            if (near) setHome(near.name);
             setMapOpen(false);
+            const found = await nameAt({ data: pinDraft }).catch(() => ({ name: null }));
+            if (found.name) setHome(found.name);
+            else if (!home.trim()) setHome("موقع على الخريطة");
           }}
         >
           اعتمد هالموقع

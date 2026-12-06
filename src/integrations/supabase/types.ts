@@ -252,22 +252,31 @@ export type Database = {
       }
       trip_items: {
         Row: {
+          brand: string | null
           category: string
           id: string
           label: string
+          max_price: number | null
+          place_hint: string | null
           trip_id: string
         }
         ComputedFields: never
         Insert: {
+          brand?: string | null
           category: string
           id?: string
           label: string
+          max_price?: number | null
+          place_hint?: string | null
           trip_id: string
         }
         Update: {
+          brand?: string | null
           category?: string
           id?: string
           label?: string
+          max_price?: number | null
+          place_hint?: string | null
           trip_id?: string
         }
         Relationships: [
@@ -284,6 +293,8 @@ export type Database = {
         Row: {
           arrived_at: string | null
           category: string
+          covers: string[]
+          drive_km: number
           drive_min: number
           est_cost_sar: number
           id: string
@@ -291,9 +302,11 @@ export type Database = {
           lat: number | null
           lng: number | null
           name: string
+          note: string | null
           order_index: number
           place_id: string | null
           price_level: number | null
+          rating: number | null
           trip_id: string
           visit_min: number
           why: string | null
@@ -302,6 +315,8 @@ export type Database = {
         Insert: {
           arrived_at?: string | null
           category: string
+          covers?: string[]
+          drive_km?: number
           drive_min?: number
           est_cost_sar?: number
           id?: string
@@ -309,9 +324,11 @@ export type Database = {
           lat?: number | null
           lng?: number | null
           name: string
+          note?: string | null
           order_index: number
           place_id?: string | null
           price_level?: number | null
+          rating?: number | null
           trip_id: string
           visit_min?: number
           why?: string | null
@@ -319,6 +336,8 @@ export type Database = {
         Update: {
           arrived_at?: string | null
           category?: string
+          covers?: string[]
+          drive_km?: number
           drive_min?: number
           est_cost_sar?: number
           id?: string
@@ -326,9 +345,11 @@ export type Database = {
           lat?: number | null
           lng?: number | null
           name?: string
+          note?: string | null
           order_index?: number
           place_id?: string | null
           price_level?: number | null
+          rating?: number | null
           trip_id?: string
           visit_min?: number
           why?: string | null
@@ -355,8 +376,12 @@ export type Database = {
           origin_label: string | null
           origin_lat: number | null
           origin_lng: number | null
+          plan: Json | null
           priority: string
           raw_text: string
+          return_min: number
+          saved_min: number
+          saved_sar: number
           status: string
           time_min: number
           total_minutes: number
@@ -374,8 +399,12 @@ export type Database = {
           origin_label?: string | null
           origin_lat?: number | null
           origin_lng?: number | null
+          plan?: Json | null
           priority?: string
           raw_text?: string
+          return_min?: number
+          saved_min?: number
+          saved_sar?: number
           status?: string
           time_min?: number
           total_minutes?: number
@@ -392,8 +421,12 @@ export type Database = {
           origin_label?: string | null
           origin_lat?: number | null
           origin_lng?: number | null
+          plan?: Json | null
           priority?: string
           raw_text?: string
+          return_min?: number
+          saved_min?: number
+          saved_sar?: number
           status?: string
           time_min?: number
           total_minutes?: number

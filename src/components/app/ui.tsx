@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { Link, type LinkProps } from "@tanstack/react-router";
-import { ArrowLeft, Coffee, Croissant, Gift, Pill, ShoppingCart } from "lucide-react";
+import { ArrowLeft, Coffee, Croissant, Gift, MapPin, Pill, Shirt, ShoppingCart, Smartphone, SprayCan, Utensils } from "lucide-react";
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from "react";
 
 import type { Cat } from "@/lib/planner";
@@ -124,7 +124,10 @@ export function Sheet({
   );
 }
 
-export const CAT_ICONS = { gift: Gift, coffee: Coffee, supermarket: ShoppingCart, pharmacy: Pill, bakery: Croissant };
+export const CAT_ICONS = {
+  gift: Gift, coffee: Coffee, supermarket: ShoppingCart, pharmacy: Pill, bakery: Croissant,
+  clothes: Shirt, perfume: SprayCan, electronics: Smartphone, restaurant: Utensils, other: MapPin,
+};
 
 export function CatIcon({ cat, className }: { cat: Cat; className?: string }) {
   const Icon = CAT_ICONS[cat];
@@ -151,13 +154,14 @@ export function EmptyState({ text, to, cta }: { text: string; to: NonNullable<Li
   );
 }
 
-export function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+export function Switch({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      disabled={disabled}
       onClick={() => onChange(!checked)}
       className="grid h-11 w-14 shrink-0 place-items-center"
     >

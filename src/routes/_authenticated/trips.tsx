@@ -10,7 +10,6 @@ import { dayLabel, dur, num, sar, stopsWord, toAr } from "@/lib/format";
 import { asCat, CATS, type Cat } from "@/lib/planner";
 import { seo } from "@/lib/seo";
 import { cn } from "@/lib/utils";
-import { useApp } from "@/state/app-store";
 
 export const Route = createFileRoute("/_authenticated/trips")({
   head: () => seo("رحلاتك ومصاريفك", "شوف كم صرفت في مشاويرك، وين راحت فلوسك، وآخر رحلاتك."),
@@ -36,11 +35,9 @@ function inPeriod(iso: string, period: Period, now = new Date()) {
 }
 
 function Trips() {
-  const app = useApp();
   const { data: allExpenses = [] } = useQuery(expensesQuery);
   const { data: allTrips = [] } = useQuery(doneTripsQuery);
   const [period, setPeriod] = useState<Period>("month");
-  const [shortcut, setShortcut] = useState(false);
   const [adding, setAdding] = useState(false);
 
   const expenses = allExpenses.filter((e) => inPeriod(e.spent_at, period));
@@ -50,9 +47,9 @@ function Trips() {
   const shownCats = byCat.has("bakery") ? [...BASE_CATS, "bakery" as const] : BASE_CATS;
   const total = expenses.reduce((t, e) => t + e.amount_sar, 0);
   const max = Math.max(...shownCats.map((c) => byCat.get(c) ?? 0), 1);
-  // Saved = what was left of each finished trip's budget and time.
-  const savedSar = trips.reduce((t, x) => t + Math.max(0, x.budget_sar - (x.actual_cost_sar ?? x.est_cost_sar)), 0);
-  const savedMin = trips.reduce((t, x) => t + Math.max(0, x.time_min - x.total_minutes), 0);
+  // Saved = how much shorter and cheaper each finished trip was than doing the errands in the order written, nearest branch each.
+  const savedSar = trips.reduce((t, x) => t + x.saved_sar, 0);
+  const savedMin = trips.reduce((t, x) => t + x.saved_min, 0);
   const stopCount = trips.reduce((t, x) => t + x.trip_stops.length, 0);
 
   return (
@@ -82,14 +79,16 @@ function Trips() {
         <div className="mt-1 text-[40px] font-bold leading-tight">
           {num(Math.round(total))} <span className="text-base font-medium opacity-80">ر.س</span>
         </div>
-        <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-lime px-3 py-1 text-xs font-bold text-foreground">
-          <ArrowDown className="size-3.5" aria-hidden /> وفّرت {sar(Math.round(savedSar))} مع دبّرها
-        </span>
+        {savedSar > 0 && (
+          <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-lime px-3 py-1 text-xs font-bold text-foreground">
+            <ArrowDown className="size-3.5" aria-hidden /> وفّرت {sar(Math.round(savedSar))} مع دبّرها
+          </span>
+        )}
         <div className="mt-4 grid grid-cols-3 gap-2 text-center">
           {[
             [num(trips.length), "رحلة"],
             [num(stopCount), "محطة"],
-            [dur(savedMin), "وقت وفّرته"],
+            savedMin > 0 ? [dur(savedMin), "وقت وفّرته"] : [dur(trips.reduce((t, x) => t + x.total_minutes, 0)), "وقت مشاويرك"],
           ].map(([value, label]) => (
             <div key={label} className="rounded-[16px] bg-primary-foreground/10 py-2.5">
               <div className="text-lg font-bold">{value}</div>
@@ -133,18 +132,15 @@ function Trips() {
             <MessageSquareText className="size-5" aria-hidden />
           </span>
           <div className="min-w-0 flex-1">
-            <h2 className="text-[17px] font-bold">سجّل مصاريفك تلقائي</h2>
+            <h2 className="flex flex-wrap items-center gap-2 text-[17px] font-bold">
+              سجّل مصاريفك تلقائي
+              <span className="rounded-full bg-demo px-2 py-0.5 text-[11px] font-bold text-demo-foreground">قريبًا</span>
+            </h2>
             <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-              {app.autoOn
-                ? "شغّال: أي رسالة شراء جديدة من بنكك تنضاف هنا لحالها."
-                : "اختياري: ركّب اختصار الآيفون، وأي رسالة شراء من بنكك تنضاف هنا لحالها."}
+              نشتغل عليها. للحين أضف مصاريفك بنفسك من الزر تحت.
             </p>
           </div>
-          <Switch
-            checked={app.autoOn}
-            label="سجّل مصاريفك تلقائي"
-            onChange={(on) => (on ? setShortcut(true) : app.setAutoOn(false))}
-          />
+          <Switch checked={false} disabled label="سجّل مصاريفك تلقائي (قريبًا)" onChange={() => {}} />
         </div>
         <Btn variant="secondary" className="mt-3 h-12 text-[15px] font-medium" onClick={() => setAdding(true)}>
           <Plus className="size-4" aria-hidden /> أضف مصروف بنفسك
@@ -196,42 +192,6 @@ function Trips() {
         </ul>
       </Card>
 
-      <Sheet open={shortcut} onOpenChange={setShortcut} title="ركّب اختصار المصاريف بخطوتين">
-        <ol className="space-y-3">
-          {[
-            "اضغط «أضف الاختصار» ويفتح لك تطبيق الاختصارات في الآيفون.",
-            "اختر اسم بنكك كمرسل، وخلّه يشتغل بدون ما يسألك.",
-          ].map((step, i) => (
-            <li key={step} className="flex items-start gap-3 rounded-[20px] border-[1.5px] border-card-border bg-card p-3">
-              <span className="grid size-8 shrink-0 place-items-center rounded-full bg-lime text-sm font-bold">{toAr(i + 1)}</span>
-              <span className="pt-1 text-sm leading-relaxed">{step}</span>
-            </li>
-          ))}
-        </ol>
-        <p className="mt-3 rounded-[18px] bg-soft p-3 text-xs leading-relaxed text-muted-foreground">
-          يرسل لنا رسائل الشراء الجديدة بس، ونطلع منها المبلغ والمحل والتاريخ. تقدر توقفه من الاختصارات متى ما تبي.
-        </p>
-        <div className="mt-4 space-y-2">
-          <Btn
-            onClick={() => {
-              app.setAutoOn(true);
-              setShortcut(false);
-              toast("شغّلنا تسجيل المصاريف التلقائي");
-            }}
-          >
-            أضف الاختصار
-          </Btn>
-          <Btn
-            variant="secondary"
-            onClick={() => {
-              setShortcut(false);
-              setAdding(true);
-            }}
-          >
-            لا، بضيفها بنفسي
-          </Btn>
-        </div>
-      </Sheet>
 
       {adding && <AddExpense onClose={() => setAdding(false)} />}
     </main>

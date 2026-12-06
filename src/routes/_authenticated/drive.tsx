@@ -3,11 +3,12 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Check, LogOut, Map as MapIcon, Navigation } from "lucide-react";
 import { toast } from "sonner";
 
-import { MapArt, routePoints } from "@/components/app/map-art";
+import { MapArt, routeGeometry } from "@/components/app/map-art";
 import { Btn, btnClass, EmptyState, IconBtn, Loading } from "@/components/app/ui";
-import { arriveAt, currentTripQuery, useRun } from "@/lib/db";
-import { minutesWord, sar, toAr } from "@/lib/format";
+import { arriveAt, currentTripQuery, planOf, useRun } from "@/lib/db";
+import { minutesWord, num, sar, toAr } from "@/lib/format";
 import { asCat, CATS } from "@/lib/planner";
+import { stopMapsUrl } from "@/lib/route-plan";
 import { seo } from "@/lib/seo";
 import { cn } from "@/lib/utils";
 
@@ -15,12 +16,6 @@ export const Route = createFileRoute("/_authenticated/drive")({
   head: () => seo("في الطريق", "اتجاهات مشوارك محطة محطة."),
   component: Drive,
 });
-
-const TURNS = [
-  { title: "بعد ٣٠٠ م لف يمين", road: "على طريق الملك فهد" },
-  { title: "بعد ٥٠٠ م لف يسار", road: "على طريق أنس بن مالك" },
-  { title: "بعد ٢٠٠ م كمّل سيدا", road: "على طريق الملك سلمان" },
-];
 
 function Drive() {
   const { data: trip, isPending } = useQuery(currentTripQuery);
@@ -33,8 +28,9 @@ function Drive() {
   const stops = trip.trip_stops;
   const index = Math.min(trip.current_step, stops.length - 1);
   const stop = stops[index];
-  const turn = TURNS[index % TURNS.length];
-  if (!stop || !turn) return null;
+  if (!stop) return null;
+  const origin = trip.origin_lat !== null && trip.origin_lng !== null ? { lat: trip.origin_lat, lng: trip.origin_lng } : null;
+  const map = routeGeometry(origin, stops, planOf(trip)?.legs ?? null, { w: 400, h: 860, pad: { top: 130, right: 70, bottom: 440, left: 70 } });
   const last = index === stops.length - 1;
 
   const leave = () => {
@@ -44,15 +40,15 @@ function Drive() {
 
   return (
     <main className="relative flex h-dvh flex-col overflow-hidden bg-map">
-      <MapArt h={860} points={routePoints(stops.map((s) => asCat(s.category)), "tall")} solidUntil={index + 1} active={index + 1} fill className="absolute inset-0" />
+      <MapArt h={860} points={map.points} legs={map.legs} solidUntil={index + 1} active={index + 1} fill className="absolute inset-0" />
 
       <div className="relative z-10 m-4 flex items-center gap-3 rounded-[22px] bg-card p-3 shadow-float">
         <span className="grid size-11 shrink-0 place-items-center rounded-[14px] bg-lime-light">
           <Navigation className="size-5" aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="text-[17px] font-bold">{turn.title}</div>
-          <div className="text-xs text-muted-foreground">{turn.road}</div>
+          <div className="text-[17px] font-bold">المحطة الجاية على بعد {num(stop.drive_km)} كم</div>
+          <div className="text-xs text-muted-foreground">حوالي {minutesWord(stop.drive_min)} بالسيارة من {index === 0 ? "بدايتك" : "المحطة اللي قبلها"}</div>
         </div>
         <IconBtn label="اطلع من المشوار" className="bg-soft" onClick={leave}>
           <LogOut className="size-5" />
@@ -73,7 +69,7 @@ function Drive() {
           <div className="min-w-0">
             <h1 className="truncate text-xl font-bold">{stop.name}</h1>
             <p className="text-xs text-muted-foreground">
-              {sar(stop.est_cost_sar)} · {minutesWord(stop.drive_min)} وتوصل
+              {sar(stop.est_cost_sar)} تقريبًا · {minutesWord(stop.drive_min)} وتوصل
             </p>
           </div>
         </div>
@@ -95,7 +91,7 @@ function Drive() {
             )}
           </Btn>
           <a
-            href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${stop.name} الرياض`)}`}
+            href={stopMapsUrl(stop)}
             target="_blank"
             rel="noreferrer"
             className={btnClass("secondary", "font-medium")}

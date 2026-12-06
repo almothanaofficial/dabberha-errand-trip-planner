@@ -34,6 +34,9 @@ use the editor.
 - Saved data is read and written from the browser through src/lib/db.ts (queries + actions, RLS per user); src/state/app-store.tsx holds only the unsaved request draft. Why: one place for data access, and the trip survives a refresh.
 - Signed-in screens live under src/routes/_authenticated/ (browser-only gate that also sends users without a profile name to /onboarding); /, /auth stay public. Why: the session is not readable on the server.
 - Category names in code match the stores.category values in the database (supermarket, gift, coffee, pharmacy, bakery). Why: no mapping layer.
-- Planning rules (parsing, store choice, budget/time checks) are pure functions in src/lib/planner.ts with tests in src/test/planner.test.ts. Why: screens only display results.
+- Planning rules are pure functions with tests in src/test/planner.test.ts: parsing, basket prices and budget/time checks in src/lib/planner.ts; choosing real places and their order in src/lib/route-plan.ts. Why: screens only display results.
+- Google Maps and AI calls live in src/lib/*.server.ts and are reached only through the sign-in-protected server functions in src/lib/trip.functions.ts. Why: keys stay on the server and only signed-in users can spend usage.
+- A trip stores what was found and measured (groups, options, drive matrix) in trips.plan; edits re-order from it instead of calling Maps again. Why: one search and one matrix per plan.
+- Maps and AI answers are cached for the session with TanStack Query (staleTime Infinity). Why: the same call is never repeated.
 - Show numbers through src/lib/format.ts helpers, never raw digits. Why: the UI uses Arabic-Indic numerals everywhere.
 - The tab bar is rendered by __root.tsx outside the animated screen wrapper. Why: a transformed ancestor breaks fixed positioning.
