@@ -11,6 +11,7 @@ export type Cat =
   | "perfume"
   | "electronics"
   | "restaurant"
+  | "watches"
   | "other";
 export type Priority = "fast" | "cheap" | "balanced";
 
@@ -25,6 +26,8 @@ export interface Item {
   maxPrice?: number | null;
   /** a place, mall or city the user wants to go to */
   placeHint?: string | null;
+  /** what to type into Maps to find shops that sell this, e.g. دونات، ملابس رجالية */
+  search?: string | null;
 }
 
 export interface StoreRow {
@@ -80,12 +83,13 @@ export const CATS: Record<Cat, { short: string; group: string; the: string }> = 
   perfume: { short: "عطور", group: "محل عطور", the: "العطر" },
   electronics: { short: "إلكترونيات", group: "محل إلكترونيات", the: "الإلكترونيات" },
   restaurant: { short: "مطعم", group: "مطعم", the: "المطعم" },
-  other: { short: "مشوار", group: "مشوار ثاني", the: "المشوار" },
+  watches: { short: "ساعات", group: "محل ساعات", the: "الساعة" },
+  other: { short: "محل", group: "محل ثاني", the: "الغرض" },
 };
 
 /** Groceries last so they stay cold. */
 export const CAT_ORDER: Cat[] = [
-  "gift", "clothes", "perfume", "electronics", "pharmacy", "other", "restaurant", "coffee", "bakery", "supermarket",
+  "gift", "clothes", "perfume", "watches", "electronics", "pharmacy", "other", "restaurant", "coffee", "bakery", "supermarket",
 ];
 export const isCat = (v: string): v is Cat => v in CATS;
 export const asCat = (v: string): Cat => (isCat(v) ? v : "other");
@@ -131,6 +135,19 @@ export interface AiGroup {
   brand: string | null;
   max_price: number | null;
   place_hint: string | null;
+  /** a short Maps search phrase for what the items are sold as */
+  search?: string | null;
+}
+
+/** Everything read from the request text. */
+export interface Understood {
+  groups: AiGroup[];
+  /** the whole trip's budget in SAR, when the text states one */
+  budget_sar: number | null;
+  /** the time the person has, in minutes, when the text states one */
+  time_min: number | null;
+  /** a time word (ساعة، ساعتين…) that may be a duration or a thing to buy; it is kept as an item until the user says */
+  unclear_time: { word: string; minutes: number } | null;
 }
 
 /** Turns the understood groups into items; every item the user wrote is kept. */
@@ -149,6 +166,7 @@ export function itemsFromGroups(groups: AiGroup[], products: ProductRow[]): { it
       items.push({
         id: uid(cat), cat, label, productId: product?.id ?? null,
         brand: g.brand?.trim() || null, maxPrice: g.max_price && g.max_price > 0 ? g.max_price : null, placeHint: g.place_hint?.trim() || null,
+        search: g.search?.trim() || null,
       });
     }
   }
@@ -159,6 +177,7 @@ const LOCAL_RULES: [RegExp, Cat, string][] = [
   [/هدي[ةه]|هدايا/, "gift", "هدية"],
   [/ورد|بوكيه/, "gift", "بوكيه ورد"],
   [/عطر|عطور|بخور/, "perfume", "عطر"],
+  [/ساع[ةه]\s+(يد|ذكي[ةه]|هدي[ةه])|(أشتري|اشتري)\s+ساع[ةه]/, "watches", "ساعة"],
   [/ملابس|ثوب|فستان|عباي|جزم|حذاء|قميص/, "clothes", "ملابس"],
   [/جوال|شاحن|سماع|لابتوب|كيبل/, "electronics", "إلكترونيات"],
   [/صيدلي|دوا|بنادول/, "pharmacy", "أغراض الصيدلية"],
@@ -187,6 +206,23 @@ export function parseErrands(text: string, products: ProductRow[]): { items: Ite
   return { items, marketOpen };
 }
 
+/** Budget and time written plainly in the text; used only when the AI is unavailable. */
+export function localAmounts(text: string): { budget: number | null; time: number | null } {
+  const t = normalize(text).replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+  const budget = /ميزاني\S*\s+(\d{1,6})/.exec(t)?.[1] ?? /(\d{1,6})\s*ريال/.exec(t)?.[1];
+  const hours = /(?:عندي|خلال|معي)\s+(\d{1,2})\s+ساع/.exec(t)?.[1];
+  const time = hours
+    ? Number(hours) * 60
+    : /(?:عندي|خلال|معي)\s+(نص|نصف)\s+ساع/.test(t)
+      ? 30
+      : /(?:عندي|خلال|معي)\s+ساعتين/.test(t)
+        ? 120
+        : /(?:عندي|خلال|معي)\s+ساعه/.test(t)
+          ? 60
+          : null;
+  return { budget: budget ? Number(budget) : null, time };
+}
+
 /** Items that go to the same kind of place (and the same named shop or area) are one stop to find. */
 export interface Group {
   key: string;
@@ -196,6 +232,7 @@ export interface Group {
   brand: string | null;
   maxPrice: number | null;
   placeHint: string | null;
+  search?: string | null;
 }
 
 /** Groups in the order the user wrote them. */
@@ -207,7 +244,7 @@ export function groupItems(items: Item[]): Group[] {
     const key = `${i.cat}|${brand ?? ""}|${placeHint ?? ""}`;
     let g = groups.find((x) => x.key === key);
     if (!g) {
-      g = { key, cat: i.cat, labels: [], productIds: [], brand, maxPrice: null, placeHint };
+      g = { key, cat: i.cat, labels: [], productIds: [], brand, maxPrice: null, placeHint, search: i.search ?? null };
       groups.push(g);
     }
     g.labels.push(i.label);

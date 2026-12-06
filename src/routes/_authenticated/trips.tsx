@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
-import { ArrowDown, Delete, MessageSquareText, Plus } from "lucide-react";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { ArrowDown, Delete, MessageSquareText, Plus, Route as RouteIcon, Wallet } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
-import { Btn, Card, CatIcon, Sheet, Switch } from "@/components/app/ui";
+import { Btn, btnClass, Card, CatIcon, EmptyCard, Sheet, Switch } from "@/components/app/ui";
 import { addExpense, doneTripsQuery, expensesQuery, useRun } from "@/lib/db";
 import { dayLabel, dur, num, sar, stopsWord, toAr } from "@/lib/format";
 import { asCat, CATS, type Cat } from "@/lib/planner";
@@ -74,6 +74,16 @@ function Trips() {
         ))}
       </div>
 
+      {allTrips.length === 0 && allExpenses.length === 0 && (
+        <Card>
+          <EmptyCard Icon={RouteIcon} title="ما عندك رحلات للحين" text="أول ما تخلّص مشوار، تلقى هنا كم صرفت وكم وفّرت.">
+            <Link to="/new" className={btnClass("primary", "h-11 w-auto px-6 text-[15px]")}>
+              دبّر أول مشوار
+            </Link>
+          </EmptyCard>
+        </Card>
+      )}
+
       <section className="rounded-[24px] bg-primary p-5 text-primary-foreground">
         <div className="text-xs opacity-80">صرفت في مشاويرك</div>
         <div className="mt-1 text-[40px] font-bold leading-tight">
@@ -103,7 +113,10 @@ function Trips() {
           <h2 className="text-[17px] font-bold">وين راحت فلوسك؟</h2>
           <span className="text-xs text-muted-foreground">حسب النوع</span>
         </div>
-        <ul className="mt-3 space-y-3">
+        {total === 0 && (
+          <EmptyCard Icon={Wallet} title="ما سجّلنا مصاريف في هالفترة" text="تنضاف لحالها لما تخلّص مشوار، أو أضفها بنفسك من تحت." />
+        )}
+        <ul className={cn("mt-3 space-y-3", total === 0 && "hidden")}>
           {shownCats.map((c, i) => (
             <li key={c} className="flex items-center gap-3">
               <span className="grid size-9 shrink-0 place-items-center rounded-[12px] bg-soft">
@@ -174,7 +187,13 @@ function Trips() {
 
       <Card>
         <h2 className="text-[17px] font-bold">آخر رحلاتك</h2>
-        {trips.length === 0 && <p className="py-4 text-sm text-muted-foreground">ما عندك رحلات في هالفترة.</p>}
+        {trips.length === 0 && (
+          <EmptyCard Icon={RouteIcon} title="ما عندك رحلات في هالفترة" text="اكتب مشاويرك وندبّرها لك في رحلة وحدة.">
+            <Link to="/new" className={btnClass("secondary", "h-11 w-auto px-6 text-[15px] font-medium")}>
+              دبّر مشوار
+            </Link>
+          </EmptyCard>
+        )}
         <ul className="mt-1 divide-y divide-card-border">
           {trips.slice(0, 10).map((t) => (
             <li key={t.id} className="flex items-center gap-3 py-3">

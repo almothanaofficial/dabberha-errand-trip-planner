@@ -36,7 +36,9 @@ use the editor.
 - Category names in code match the stores.category values in the database (supermarket, gift, coffee, pharmacy, bakery). Why: no mapping layer.
 - Planning rules are pure functions with tests in src/test/planner.test.ts: parsing, basket prices and budget/time checks in src/lib/planner.ts; choosing real places and their order in src/lib/route-plan.ts. Why: screens only display results.
 - Google Maps and AI calls live in src/lib/*.server.ts and are reached only through the sign-in-protected server functions in src/lib/trip.functions.ts. Why: keys stay on the server and only signed-in users can spend usage.
-- A trip stores what was found and measured (groups, options, drive matrix) in trips.plan; edits re-order from it instead of calling Maps again. Why: one search and one matrix per plan.
+- A trip stores what was found and measured (groups, options, drive matrix) in trips.plan; edits re-order from it with no new search or matrix, and only the road line is fetched again (src/components/app/trip-map.tsx). Why: one search and one matrix per plan.
+- Real maps are drawn only by src/components/app/google-map.tsx, loaded once by src/lib/google-maps.ts; MapArt is the screen 01 illustration and the fallback when Google Maps cannot load. Why: one loader, one map style.
+- useRun refreshes only the database query keys listed in SAVED_KEYS (src/lib/db.ts); add a new saved-data key there. Why: invalidating everything would repeat cached Maps and AI calls.
 - Maps and AI answers are cached for the session with TanStack Query (staleTime Infinity). Why: the same call is never repeated.
 - Show numbers through src/lib/format.ts helpers, never raw digits. Why: the UI uses Arabic-Indic numerals everywhere.
 - The tab bar is rendered by __root.tsx outside the animated screen wrapper. Why: a transformed ancestor breaks fixed positioning.

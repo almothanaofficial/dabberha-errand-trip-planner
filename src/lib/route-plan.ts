@@ -26,6 +26,27 @@ export interface Place {
   openNow: boolean | null;
 }
 
+/** An everyday place near the home, shown on the Home screen. */
+export interface NearPlace {
+  id: string;
+  name: string;
+  lat: number;
+  lng: number;
+  cat: "coffee" | "supermarket" | "pharmacy" | "bakery";
+  rating: number | null;
+  reviews: number;
+  /** weekly opening hours as [from, to) minutes since Sunday 00:00; null when Google has none */
+  hours: [number, number][] | null;
+  km: number;
+}
+
+/** How far we look: the user's own radius first, then wider and wider. Never past 50 km on our own. */
+export const reachTiers = (baseKm: number) => [baseKm, ...[15, 30, 50].filter((km) => km > baseKm)];
+
+/** Whether something not known to be closed is within the distance. */
+export const hasOpenWithin = (places: Place[], origin: LatLng, km: number) =>
+  places.some((p) => p.openNow !== false && distanceKm(origin, p) <= km);
+
 /** A place that could serve one group, with our estimates for it. */
 export interface Option extends Place {
   /** straight-line distance from the start */
@@ -34,7 +55,7 @@ export interface Option extends Place {
   cost: number;
   visit: number;
   note: string | null;
-  /** outside the user's radius (they named the shop or the area) */
+  /** outside the user's own radius: nothing nearer was found, or they named the shop or the area */
   beyond: boolean;
 }
 
@@ -53,6 +74,7 @@ export interface SavedPlan {
   matrix: Matrix;
   /** encoded road geometry per leg, the last one back to the start; null after the user edits the plan */
   legs: string[] | null;
+  /** the user's own radius when the trip was planned */
   radiusKm: number;
 }
 
@@ -88,11 +110,11 @@ export interface PlanResult {
 }
 
 export const VISIT_MIN: Record<Cat, number> = {
-  supermarket: 25, gift: 20, coffee: 10, pharmacy: 10, bakery: 10, clothes: 30, perfume: 20, electronics: 20, restaurant: 45, other: 15,
+  supermarket: 25, gift: 20, coffee: 10, pharmacy: 10, bakery: 10, clothes: 30, perfume: 20, electronics: 20, restaurant: 45, watches: 20, other: 15,
 };
 /** Typical spend at a mid-priced place; scaled by Google's price level. Rough figures, always shown as approximate. */
 const TYPICAL_SPEND: Record<Cat, number> = {
-  supermarket: 0, gift: 100, coffee: 18, pharmacy: 40, bakery: 25, clothes: 200, perfume: 250, electronics: 300, restaurant: 60, other: 50,
+  supermarket: 0, gift: 100, coffee: 18, pharmacy: 40, bakery: 25, clothes: 200, perfume: 250, electronics: 300, restaurant: 60, watches: 300, other: 50,
 };
 const LEVEL_FACTOR = [1, 0.7, 1, 1.5, 2.2];
 const CHEAP_CHAINS = ["بنده", "الدانوب", "العثيم", "لولو", "كارفور", "panda", "danube", "othaim", "lulu", "carrefour"];
@@ -105,23 +127,25 @@ const fold = (s: string) => normalize(s).toLowerCase();
 export const isCheapChain = (name: string) => CHEAP_CHAINS.some((c) => fold(name).includes(fold(c)));
 
 const SEARCH_WORD: Record<Cat, string> = {
-  supermarket: "سوبرماركت", gift: "محل هدايا", coffee: "كوفي", pharmacy: "صيدلية", bakery: "مخبز", clothes: "محل ملابس",
-  perfume: "محل عطور", electronics: "محل إلكترونيات", restaurant: "مطعم", other: "",
+  supermarket: "سوبرماركت", gift: "هدايا", coffee: "قهوة", pharmacy: "صيدلية", bakery: "مخبز", clothes: "ملابس",
+  perfume: "عطور", electronics: "إلكترونيات", restaurant: "مطعم", watches: "ساعات", other: "",
 };
-const GENERIC = ["مخبوزات", "أكل", "مطعم", "مخبز"];
 
-/** The text we search Maps with for one group. */
+/**
+ * The text we search Maps with for one group: the thing itself, so any shop that sells it can match
+ * ("دونات" finds donut shops and bakeries). A named shop is searched by name; a named area is added to the text.
+ */
 export function searchQuery(g: Group): string {
   const first = g.labels[0] ?? "";
-  let q = SEARCH_WORD[g.cat];
+  let q = g.search?.trim() || "";
   if (g.brand) q = g.brand;
-  else if (g.cat === "other") q = g.labels.join(" ");
-  else if ((g.cat === "bakery" || g.cat === "restaurant") && first && !GENERIC.includes(first)) q = `${q} ${first}`;
+  else if (g.cat === "supermarket" || g.cat === "pharmacy") q = SEARCH_WORD[g.cat];
+  else if (!q) q = first && first.split(/\s+/).length <= 2 ? first : SEARCH_WORD[g.cat] || first;
   return (g.placeHint ? `${q} في ${g.placeHint}` : q).trim();
 }
 
-/** How many places to keep per group so the drive-time matrix and the search over orders stay small. */
-export const optionsPerGroup = (groupCount: number) => (groupCount <= 6 ? 4 : groupCount === 7 ? 3 : groupCount === 8 ? 2 : 1);
+/** How many places to keep per group, so the start plus every place fits one drive-time matrix (25 points). */
+export const optionsPerGroup = (groupCount: number) => Math.max(1, Math.min(5, Math.floor(24 / Math.max(1, groupCount))));
 
 /** Estimated spend for one group at one place. Groceries use the price database; the rest use price level and category. */
 export function estimateCost(g: Group, p: Place, catalog: Catalog, today: string): number {
@@ -138,26 +162,22 @@ export function estimateCost(g: Group, p: Place, catalog: Catalog, today: string
   return Math.round(TYPICAL_SPEND[g.cat] * (LEVEL_FACTOR[level] ?? 1) * (1 + 0.5 * (g.labels.length - 1)));
 }
 
+/** How good a place looks before drive times are known: rating weighed by how many people rated it, open now, and closeness. */
+const appeal = (o: Option) => (o.rating ?? 3.5) * Math.log10(o.reviews + 10) + (o.openNow === true ? 1 : 0) - o.km * 0.6;
+
 /**
- * Places worth considering for one group: open, inside the radius unless the user named the shop or area,
- * well rated when enough are, and matching a written price when one does.
+ * Every place worth considering for one group, nearest first: not closed, within reach unless the user named
+ * the shop or area, well rated when enough are, and matching a written price when one does.
+ * `baseKm` is the user's own radius; `reachKm` is how far the search had to go to find something.
  */
-export function buildOptions(
-  g: Group,
-  places: Place[],
-  origin: LatLng,
-  radiusKm: number,
-  catalog: Catalog,
-  today: string,
-  keep: number,
-): Option[] {
+export function candidates(g: Group, places: Place[], origin: LatLng, baseKm: number, reachKm: number, catalog: Catalog, today: string): Option[] {
   const named = !!g.brand;
   const far = !!g.placeHint;
   let list = places.filter((p) => p.openNow !== false).map((p) => ({ ...p, km: distanceKm(origin, p) }));
   list.sort((a, b) => a.km - b.km);
   if (!far) {
-    const inside = list.filter((p) => p.km <= radiusKm);
-    // A named shop with no branch inside the radius: its nearest branch, wherever it is.
+    const inside = list.filter((p) => p.km <= Math.max(baseKm, reachKm));
+    // A named shop with no branch in reach: its nearest branch, wherever it is.
     list = inside.length > 0 || !named ? inside : list.slice(0, 1);
   }
   if (!named) {
@@ -169,7 +189,7 @@ export function buildOptions(
     cost: estimateCost(g, p, catalog, today),
     visit: VISIT_MIN[g.cat],
     note: null,
-    beyond: far || p.km > radiusKm,
+    beyond: far || p.km > baseKm,
   }));
   if (g.maxPrice != null) {
     const max = g.maxPrice;
@@ -177,13 +197,53 @@ export function buildOptions(
     const closest = [...options].sort((a, b) => a.cost - b.cost)[0];
     options = fits.length > 0 ? fits : closest ? [{ ...closest, note: `أقرب سعر لقيناه ${sar(closest.cost)}` }] : [];
   }
-  if (named) return options.slice(0, Math.min(keep, 2));
-  if (options.length <= keep) return options;
-  // The nearest ones, plus the cheapest of the next few so "الأوفر" has a real alternative.
-  const picks = options.slice(0, Math.max(1, keep - 1));
-  const cheapest = options.slice(picks.length, picks.length + 6).sort((a, b) => a.cost - b.cost)[0];
-  if (keep > 1 && cheapest) picks.push(cheapest);
-  return picks;
+  return options;
+}
+
+/** The few to measure: the nearest, the best looking ones, and the cheapest so "الأوفر" has a real alternative. */
+export function shortlist(g: Group, all: Option[], keep: number): Option[] {
+  if (g.brand) return all.slice(0, Math.min(keep, 2));
+  if (all.length <= keep) return all;
+  const picks: Option[] = [];
+  const add = (o: Option | undefined) => {
+    if (o && picks.length < keep && !picks.includes(o)) picks.push(o);
+  };
+  add(all[0]);
+  const ranked = [...all].sort((a, b) => appeal(b) - appeal(a));
+  for (const o of ranked) if (picks.length < keep - 1) add(o);
+  add([...all].filter((o) => !picks.includes(o)).sort((a, b) => a.cost - b.cost)[0]);
+  for (const o of ranked) add(o);
+  return picks.sort((a, b) => a.km - b.km);
+}
+
+export function buildOptions(g: Group, places: Place[], origin: LatLng, baseKm: number, reachKm: number, catalog: Catalog, today: string, keep: number): Option[] {
+  return shortlist(g, candidates(g, places, origin, baseKm, reachKm, catalog, today), keep);
+}
+
+/**
+ * Shortlists every group, then makes sure a place that turned up for two groups (a donut shop that also
+ * sells coffee) is on both lists, so the plan can use it once and save a stop.
+ */
+export function shortlistAll(groups: Group[], all: Record<string, Option[]>, keep: number): Record<string, Option[]> {
+  const out: Record<string, Option[]> = {};
+  for (const g of groups) out[g.key] = shortlist(g, all[g.key] ?? [], keep);
+  for (const g of groups) {
+    const mine = all[g.key] ?? [];
+    for (const other of groups) {
+      if (other === g) continue;
+      const shared = mine.find((o) => (all[other.key] ?? []).some((x) => x.id === o.id));
+      if (!shared) continue;
+      for (const [key, pool] of [[g.key, mine], [other.key, all[other.key] ?? []]] as const) {
+        const list = out[key] ?? [];
+        const own = pool.find((o) => o.id === shared.id);
+        if (!own || list.some((o) => o.id === shared.id)) continue;
+        if (list.length >= keep && list.length > 1) list.pop();
+        list.push(own);
+        out[key] = list.sort((a, b) => a.km - b.km);
+      }
+    }
+  }
+  return out;
 }
 
 /** Every distinct place across the groups; these are the matrix rows after the start. */
@@ -312,6 +372,8 @@ export function optimize(input: OptimizeInput): PlanResult {
       seq.forEach((v, i) => {
         score += min(prev, v.node) + v.visit + lambda * v.cost;
         if (input.favIds.includes(v.option.id)) score -= 3;
+        // Better-rated places win a close call.
+        score -= ((v.option.rating ?? 4) - 4) * 3;
         const before = seq[i - 1];
         // No zig-zag: a middle stop should not be much farther from the start than the one before it.
         if (before && i < seq.length - 1 && v.free && km(0, v.node) > 1.4 * km(0, before.node)) score += 25;
@@ -337,7 +399,7 @@ export function optimize(input: OptimizeInput): PlanResult {
     const first = v.groups[0];
     const far = v.groups.some((g) => !!g.placeHint) || v.option.beyond;
     const farNote = far
-      ? `مشوار بعيد شوي: ${num(round1(km(0, v.node)))} كم من بدايتك، حوالي ${minutesWord(Math.round(min(0, v.node)))} بالسيارة`
+      ? `بعيد شوي: ${num(round1(km(0, v.node)))} كم · ${minutesWord(Math.round(min(0, v.node)))} طريق، يزيد وقت رحلتك`
       : null;
     return {
       category: first?.cat ?? "other",
@@ -444,6 +506,28 @@ export function factWhy(f: StopFacts): string {
   if (f.rating != null) parts.push(`تقييمه ${num(f.rating)}`);
   if (f.open_now) parts.push("مفتوح الحين");
   return `${parts.join("، ")}${f.last_so_groceries_stay_cold ? "، وآخر محطة عشان مقاضيك تبقى باردة" : ""}.`;
+}
+
+/** Drive minutes and km from the start to a place, from the saved matrix; null when it was not measured. */
+export function fromStart(matrix: Matrix, placeId: string): { min: number; km: number } | null {
+  const i = matrix.ids.indexOf(placeId);
+  const min = matrix.min[0]?.[i] ?? -1;
+  const km = matrix.km[0]?.[i] ?? -1;
+  return i > 0 && min >= 0 && km >= 0 ? { min: Math.max(1, Math.round(min)), km: round1(km) } : null;
+}
+
+/** The one thing that sets an alternative apart from the others on the list. */
+export function optionTag(o: Option, peers: Option[], plan: Pick<SavedPlan, "groups" | "options">, groupKey: string): string | null {
+  const also = plan.groups.filter((g) => g.key !== groupKey && (plan.options[g.key] ?? []).some((x) => x.id === o.id));
+  const mine = plan.groups.find((g) => g.key === groupKey);
+  if (also.length > 0 && mine) return `يغطي ${[mine, ...also].map((g) => g.labels[0] ?? CATS[g.cat].short).join(" و")}`;
+  if (peers.length < 2) return null;
+  const others = peers.filter((p) => p.id !== o.id);
+  if (others.every((p) => o.km < p.km)) return "أقرب";
+  const rating = o.rating;
+  if (rating != null && others.every((p) => rating > (p.rating ?? 0))) return "أعلى تقييم";
+  if (others.every((p) => o.cost < p.cost)) return "أرخص";
+  return null;
 }
 
 type Pin = { lat: number | null; lng: number | null; place_id: string | null };

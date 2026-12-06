@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { Link, type LinkProps } from "@tanstack/react-router";
-import { ArrowLeft, Coffee, Croissant, Gift, MapPin, Pill, Shirt, ShoppingCart, Smartphone, SprayCan, Utensils } from "lucide-react";
+import { ArrowLeft, Coffee, Croissant, Gift, MapPin, Pill, Shirt, ShoppingCart, Smartphone, Sparkles, SprayCan, Utensils, Watch, type LucideIcon } from "lucide-react";
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from "react";
 
 import type { Cat } from "@/lib/planner";
@@ -124,9 +124,9 @@ export function Sheet({
   );
 }
 
-export const CAT_ICONS = {
+export const CAT_ICONS: Record<Cat, LucideIcon> = {
   gift: Gift, coffee: Coffee, supermarket: ShoppingCart, pharmacy: Pill, bakery: Croissant,
-  clothes: Shirt, perfume: SprayCan, electronics: Smartphone, restaurant: Utensils, other: MapPin,
+  clothes: Shirt, perfume: SprayCan, electronics: Smartphone, restaurant: Utensils, watches: Watch, other: MapPin,
 };
 
 export function CatIcon({ cat, className }: { cat: Cat; className?: string }) {
@@ -143,13 +143,30 @@ export function StickyFooter({ children }: { children: ReactNode }) {
   );
 }
 
-export function EmptyState({ text, to, cta }: { text: string; to: NonNullable<LinkProps["to"]>; cta: string }) {
+export function EmptyState({ text, to, cta, Icon = Sparkles }: { text: string; to: NonNullable<LinkProps["to"]>; cta: string; Icon?: LucideIcon }) {
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center gap-5 px-8 text-center">
+      <span className="grid size-20 place-items-center rounded-[26px] bg-lime-light">
+        <Icon className="size-9 text-primary" aria-hidden />
+      </span>
       <p className="text-lg font-medium text-muted-foreground">{text}</p>
       <Link to={to} className={btnClass("primary")}>
         {cta}
       </Link>
+    </div>
+  );
+}
+
+/** A card-sized empty state: an icon tile, a line, and optionally what to do next. */
+export function EmptyCard({ Icon, title, text, children }: { Icon: LucideIcon; title: string; text?: string; children?: ReactNode }) {
+  return (
+    <div className="flex flex-col items-center gap-2 px-2 py-5 text-center">
+      <span className="grid size-14 place-items-center rounded-[20px] bg-lime-light">
+        <Icon className="size-6 text-primary" aria-hidden />
+      </span>
+      <h3 className="mt-1 text-[17px] font-bold">{title}</h3>
+      {text && <p className="text-sm leading-relaxed text-muted-foreground">{text}</p>}
+      {children && <div className="mt-2">{children}</div>}
     </div>
   );
 }

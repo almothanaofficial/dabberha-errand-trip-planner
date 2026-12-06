@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { Btn, Card, IconBtn, ScreenHeader, Sheet, StickyFooter } from "@/components/app/ui";
 import { digitsOnly, parseNum, toAr } from "@/lib/format";
 import { catalogQuery, profileQuery } from "@/lib/db";
-import { canReview, itemsFromGroups, parseErrands, type Priority } from "@/lib/planner";
+import { canReview, itemsFromGroups, localAmounts, parseErrands, type Priority } from "@/lib/planner";
 import { seo } from "@/lib/seo";
 import { understandRequest } from "@/lib/trip.functions";
 import { cn } from "@/lib/utils";
@@ -28,6 +28,9 @@ const PRIORITIES: { id: Priority; label: string; Icon: typeof Zap }[] = [
   { id: "balanced", label: "المتوازن", Icon: Scale },
 ];
 
+/** A field we filled from the request text. */
+const AUTO = "border-lime bg-lime-light";
+
 /** Pick from the list or type any number. */
 function Combo({
   label,
@@ -35,17 +38,20 @@ function Combo({
   value,
   options,
   onChange,
+  auto,
 }: {
   label: string;
   unit: string;
   value: string;
   options: number[];
   onChange: (v: string) => void;
+  /** filled from the request text */
+  auto?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="relative" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}>
-      <div className="flex h-[54px] items-center rounded-[18px] border-[1.5px] border-border bg-card focus-within:border-primary">
+      <div className={cn("flex h-[54px] items-center rounded-[18px] border-[1.5px] focus-within:border-primary", auto ? AUTO : "border-border bg-card")}>
         <input
           aria-label={label}
           inputMode="numeric"
@@ -146,15 +152,20 @@ function NewTrip() {
     setBusy(true);
     const answer = await qc
       .fetchQuery({ queryKey: ["understand", text], queryFn: () => understand({ data: { text } }), staleTime: Infinity, gcTime: Infinity })
-      .catch(() => ({ groups: null }));
-    const parsed = answer.groups ? itemsFromGroups(answer.groups, catalog.products) : parseErrands(text, catalog.products);
-    if (!answer.groups) {
+      .catch(() => ({ understood: null }));
+    const got = answer.understood;
+    const parsed = got ? itemsFromGroups(got.groups, catalog.products) : parseErrands(text, catalog.products);
+    if (got) {
+      app.fillFromText(got.budget_sar, got.time_min);
+    } else {
       qc.removeQueries({ queryKey: ["understand", text] });
+      const plain = localAmounts(text);
+      app.fillFromText(plain.budget, plain.time);
       toast("فهمناها على السريع هالمرة، راجع الأغراض وعدّل اللي تبي");
     }
     app.setItems(parsed.items);
     app.setMarketOpen(parsed.marketOpen);
-    app.setRadiusKm(null);
+    app.setQuestion(got?.unclear_time ?? null);
     setBusy(false);
     navigate({ to: "/review" });
   };
@@ -192,12 +203,12 @@ function NewTrip() {
 
         <div>
           <Label Icon={Wallet}>كم ميزانيتك؟</Label>
-          <div className="flex h-[54px] items-center rounded-[18px] border-[1.5px] border-border bg-card px-4 focus-within:border-primary">
+          <div className={cn("flex h-[54px] items-center rounded-[18px] border-[1.5px] px-4 focus-within:border-primary", app.auto.budget ? AUTO : "border-border bg-card")}>
             <input
               aria-label="كم ميزانيتك؟"
               inputMode="numeric"
               value={draft.budget}
-              onChange={(e) => patchDraft({ budget: digitsOnly(e.target.value).slice(0, 6) })}
+              onChange={(e) => app.editField("budget", { budget: digitsOnly(e.target.value).slice(0, 6) })}
               className="h-full min-w-0 flex-1 bg-transparent text-lg font-bold outline-hidden"
             />
             <span className="text-sm text-muted-foreground">ر.س</span>
@@ -207,12 +218,15 @@ function NewTrip() {
         <div>
           <Label Icon={Clock}>كم عندك وقت؟</Label>
           <div className="grid grid-cols-2 gap-2">
-            <Combo label="الساعات" unit="ساعة" value={draft.hours} options={[0, 1, 2, 3, 4, 5]} onChange={(hours) => patchDraft({ hours })} />
-            <Combo label="الدقائق" unit="دقيقة" value={draft.minutes} options={[0, 15, 30, 45]} onChange={(minutes) => patchDraft({ minutes })} />
+            <Combo label="الساعات" unit="ساعة" value={draft.hours} options={[0, 1, 2, 3, 4, 5]} auto={app.auto.time} onChange={(hours) => app.editField("time", { hours })} />
+            <Combo label="الدقائق" unit="دقيقة" value={draft.minutes} options={[0, 15, 30, 45]} auto={app.auto.time} onChange={(minutes) => app.editField("time", { minutes })} />
           </div>
           <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
             اختار من القائمة أو اكتب الرقم بنفسك. تقدر تحط دقائق بس.
           </p>
+          {(app.auto.budget || app.auto.time) && (
+            <p className="mt-1 text-xs font-medium leading-relaxed">أخذنا {[app.auto.budget && "الميزانية", app.auto.time && "الوقت"].filter(Boolean).join(" و")} من كلامك، وتقدر تغيّرها.</p>
+          )}
         </div>
 
         <div>

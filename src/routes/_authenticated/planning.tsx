@@ -9,13 +9,14 @@ import { catalogQuery, createTrip, favoritesQuery, profileQuery } from "@/lib/db
 import { toAr } from "@/lib/format";
 import { groupItems, todayISO, type LatLng } from "@/lib/planner";
 import {
-  buildOptions,
+  candidates,
   factWhy,
   matrixNodes,
   optimize,
   optionsPerGroup,
   roughMatrix,
   searchQuery,
+  shortlistAll,
   stopFacts,
   type Matrix,
   type Option,
@@ -75,21 +76,25 @@ function Planning() {
         return;
       }
       const from = origin;
-      const radiusKm = app.radiusKm ?? profile?.default_radius_km ?? 7;
+      const radiusKm = profile?.default_radius_km ?? 7;
       const groups = groupItems(items);
 
-      const searches = groups.map((g) => ({ key: g.key, query: searchQuery(g) }));
-      const found = await qc.fetchQuery({
+      // One search per group, by the item itself. It looks near the start first and goes wider on its own only when nothing is in reach.
+      const searches = groups.map((g) => ({ key: g.key, query: searchQuery(g), anywhere: !!g.brand || !!g.placeHint }));
+      const { found } = await qc.fetchQuery({
         queryKey: ["places", spot(from), radiusKm, searches.map((s) => s.query)],
         queryFn: () => search({ data: { origin: from, radiusKm, searches } }),
         ...KEEP,
       });
       setDone(2);
 
-      const keep = optionsPerGroup(groups.length);
       const today = todayISO();
-      const options: Record<string, Option[]> = {};
-      for (const g of groups) options[g.key] = buildOptions(g, found.places[g.key] ?? [], from, radiusKm, catalog, today, keep);
+      const all: Record<string, Option[]> = {};
+      for (const g of groups) {
+        const hit = found[g.key];
+        all[g.key] = hit ? candidates(g, hit.places, from, radiusKm, hit.reachKm, catalog, today) : [];
+      }
+      const options = shortlistAll(groups, all, optionsPerGroup(groups.length));
       const nodes = matrixNodes(options);
 
       let matrix: Matrix = { ids: ["origin"], min: [[0]], km: [[0]], approx: false };

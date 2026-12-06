@@ -4,10 +4,11 @@ import { Clock, MapPin, Pencil, Plus, Scale, Sparkles, Trash2, Wallet, X } from 
 import { useState, type FormEvent } from "react";
 
 import { Btn, CatIcon, EmptyState, IconBtn, ScreenHeader, StickyFooter } from "@/components/app/ui";
-import { durLong, sar } from "@/lib/format";
+import { durLong, sar, toAr } from "@/lib/format";
 import { catalogQuery } from "@/lib/db";
 import { CAT_ORDER, CATS, matchProducts, parseErrands, uid, type Cat, type Item } from "@/lib/planner";
 import { seo } from "@/lib/seo";
+import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app-store";
 
 export const Route = createFileRoute("/_authenticated/review")({
@@ -52,6 +53,15 @@ function Review() {
     ]);
     setMarketOpen(true);
   };
+  // "ساعة" could be their time or a watch to buy: one tap settles it.
+  const question = app.question && items.some((i) => i.cat === "watches") ? app.question : null;
+  const answerTime = () => {
+    if (!question) return;
+    setItems((list) => list.filter((i) => i.cat !== "watches"));
+    app.editField("time", { hours: toAr(Math.floor(question.minutes / 60)), minutes: toAr(question.minutes % 60) });
+    app.setQuestion(null);
+  };
+
   const saveEdit = () => {
     const clean = editText.trim();
     if (editing && clean) setItems((list) => list.map((i) => (i.id === editing ? { ...i, label: clean } : i)));
@@ -83,6 +93,20 @@ function Review() {
       <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
         هذي الأغراض اللي فهمناها من كلامك. عدّل أو احذف أو أضف قبل ما ندبّرها.
       </p>
+
+      {question && (
+        <section className="mt-4 rounded-[20px] bg-lime-light p-4" aria-label="سؤال سريع">
+          <p className="text-[15px] font-bold leading-relaxed">«{question.word}» تقصد وقتك ولا تبي تشتري ساعة؟</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" onClick={answerTime} className="h-11 rounded-full bg-primary px-5 text-sm font-bold text-primary-foreground">
+              وقتي
+            </button>
+            <button type="button" onClick={() => app.setQuestion(null)} className="h-11 rounded-full border-[1.5px] border-primary/25 bg-card px-5 text-sm font-bold">
+              أبي أشتري ساعة
+            </button>
+          </div>
+        </section>
+      )}
 
       <div className="mt-5 space-y-5">
         {others.map((cat) => (
@@ -220,14 +244,17 @@ function Review() {
 
         <ul className="flex flex-wrap gap-2 pb-2" aria-label="ملخص طلبك">
           {[
-            { Icon: Wallet, text: sar(app.budget) },
-            { Icon: Clock, text: durLong(app.available) },
-            { Icon: MapPin, text: draft.start.replace(/^.*·\s*/, "") || "—" },
-            { Icon: Scale, text: PRIORITY_LABEL[draft.priority] },
-          ].map(({ Icon, text }) => (
+            { Icon: Wallet, text: sar(app.budget), auto: app.auto.budget },
+            { Icon: Clock, text: durLong(app.available), auto: app.auto.time },
+            { Icon: MapPin, text: draft.start.replace(/^.*·\s*/, "") || "—", auto: false },
+            { Icon: Scale, text: PRIORITY_LABEL[draft.priority], auto: false },
+          ].map(({ Icon, text, auto }) => (
             <li
               key={text}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full border-[1.5px] border-card-border bg-card px-3 text-xs font-medium"
+              className={cn(
+                "inline-flex h-9 items-center gap-1.5 rounded-full border-[1.5px] px-3 text-xs font-medium",
+                auto ? "border-lime bg-lime-light font-bold" : "border-card-border bg-card",
+              )}
             >
               <Icon className="size-3.5" aria-hidden />
               {text}

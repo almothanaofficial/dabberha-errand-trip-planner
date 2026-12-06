@@ -9,6 +9,7 @@ import {
   type Item,
   type Priority,
   type ProductRow,
+  type Understood,
 } from "@/lib/planner";
 
 export const EXAMPLE_TEXT = "أبي أشتري هدية لأمي، وأمر على كوفي، وآخذ حليب وبيض وخبز للبيت.";
@@ -45,13 +46,39 @@ function useAppState() {
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [items, setItems] = useState<Item[]>([]);
   const [marketOpen, setMarketOpen] = useState(false);
-  /** a wider search radius the user asked for on this request; null uses their profile's */
-  const [radiusKm, setRadiusKm] = useState<number | null>(null);
+  /** budget and time fields the user typed themselves; these are never overwritten from the text */
+  const [touched, setTouched] = useState({ budget: false, time: false });
+  /** budget and time fields we filled from the text, shown with a lime highlight */
+  const [auto, setAuto] = useState({ budget: false, time: false });
+  /** a time word we could not place: is it their time, or a watch to buy? */
+  const [question, setQuestion] = useState<Understood["unclear_time"]>(null);
 
   const budget = parseNum(draft.budget);
   const available = availableMinutes(parseNum(draft.hours), parseNum(draft.minutes));
 
   const patchDraft = useCallback((p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p })), []);
+
+  /** The user typed in the budget or time field. */
+  const editField = useCallback((field: "budget" | "time", p: Partial<Draft>) => {
+    setDraft((d) => ({ ...d, ...p }));
+    setTouched((t) => ({ ...t, [field]: true }));
+    setAuto((a) => ({ ...a, [field]: false }));
+  }, []);
+
+  /** Fills budget and time from what the text said, unless the user already typed them. */
+  const fillFromText = useCallback(
+    (budgetSar: number | null, timeMin: number | null) => {
+      const fill: Partial<Draft> = {};
+      if (budgetSar !== null && !touched.budget) fill.budget = toAr(budgetSar);
+      if (timeMin !== null && !touched.time) {
+        fill.hours = toAr(Math.floor(timeMin / 60));
+        fill.minutes = toAr(timeMin % 60);
+      }
+      setDraft((d) => ({ ...d, ...fill }));
+      setAuto((a) => ({ budget: a.budget || fill.budget !== undefined, time: a.time || fill.hours !== undefined }));
+    },
+    [touched],
+  );
 
   const addToDraft = useCallback((text: string) => {
     setDraft((d) => {
@@ -77,7 +104,9 @@ function useAppState() {
       const product = cat === "supermarket" ? products.find((p) => p.name_ar === i.label) ?? matchProducts(i.label, products)[0] : undefined;
       return { id: uid(cat), cat, label: i.label, productId: product?.id ?? null, brand: i.brand, maxPrice: i.max_price, placeHint: i.place_hint };
     });
-    setRadiusKm(null);
+    setTouched({ budget: true, time: true });
+    setAuto({ budget: false, time: false });
+    setQuestion(null);
     setItems(list);
     setMarketOpen(list.some((i) => i.cat === "supermarket"));
   }, []);
@@ -86,12 +115,14 @@ function useAppState() {
     setDraft(emptyDraft);
     setItems([]);
     setMarketOpen(false);
-    setRadiusKm(null);
+    setTouched({ budget: false, time: false });
+    setAuto({ budget: false, time: false });
+    setQuestion(null);
   }, []);
 
   return {
     draft, patchDraft, addToDraft, items, setItems, marketOpen, setMarketOpen,
-    loadFromTrip, resetDraft, budget, available, radiusKm, setRadiusKm,
+    loadFromTrip, resetDraft, budget, available, editField, fillFromText, auto, question, setQuestion,
   };
 }
 

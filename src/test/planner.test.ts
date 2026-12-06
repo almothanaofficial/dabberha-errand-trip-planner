@@ -8,10 +8,15 @@ import {
   parseErrands,
   groupItems,
   itemsFromGroups,
+  localAmounts,
   type Catalog,
   type StoreRow,
 } from "@/lib/planner";
-import { buildOptions, optimize, roughMatrix, matrixNodes, tripMapsUrl, type Place } from "@/lib/route-plan";
+import { openAt, pickNearby } from "@/lib/nearby";
+import {
+  buildOptions, candidates, hasOpenWithin, optimize, optionTag, reachTiers, roughMatrix, matrixNodes, searchQuery, shortlistAll, tripMapsUrl,
+  type NearPlace, type Place,
+} from "@/lib/route-plan";
 
 const store = (id: string, category: string, lat: number, price_level = 2): StoreRow => ({
   id, name: id, chain: null, category, place_id: id, lat, lng: 46.68, price_level,
@@ -98,13 +103,47 @@ describe("planning", () => {
   });
 });
 
+describe("budget and time written in the text", () => {
+  it("reads them plainly when the AI is unavailable, and never takes a watch to buy as time", () => {
+    expect(localAmounts("أبي قهوة بميزانية ٤٠٠ وعندي نص ساعة")).toEqual({ budget: 400, time: 30 });
+    expect(localAmounts("عندي ساعتين ومعي 150 ريال")).toEqual({ budget: 150, time: 120 });
+    expect(localAmounts("أبي أشتري ساعة هدية لأبوي")).toEqual({ budget: null, time: null });
+    expect(items("أبي أشتري ساعة").map((i) => i.cat)).toEqual(["watches"]);
+  });
+});
+
+describe("around the home", () => {
+  const near = (id: string, cat: NearPlace["cat"], km: number, hours: NearPlace["hours"]): NearPlace => ({
+    id, name: id, lat: 24.83, lng: 46.68, cat, rating: 4.2, reviews: 50, hours, km,
+  });
+  const sundayNoon = new Date(2026, 11, 6, 12, 0);
+
+  it("knows whether a place is open from its weekly hours, including past midnight", () => {
+    expect(openAt([[9 * 60, 17 * 60]], sundayNoon)).toBe(true);
+    expect(openAt([[13 * 60, 17 * 60]], sundayNoon)).toBe(false);
+    expect(openAt(null, sundayNoon)).toBeNull();
+    // Saturday 22:00 until Sunday 02:00.
+    expect(openAt([[6 * 1440 + 22 * 60, 7 * 1440 + 2 * 60]], new Date(2026, 11, 6, 1, 0))).toBe(true);
+  });
+
+  it("lists only open places, nearest first, taking turns between the kinds", () => {
+    const always: NearPlace["hours"] = [[0, 7 * 1440]];
+    const picked = pickNearby(
+      [near("c1", "coffee", 0.2, always), near("c2", "coffee", 0.3, always), near("shut", "pharmacy", 0.1, [[13 * 60, 14 * 60]]), near("m1", "supermarket", 0.9, always)],
+      sundayNoon,
+      3,
+    );
+    expect(picked.map((p) => p.id)).toEqual(["c1", "m1", "c2"]);
+  });
+});
+
 describe("real places", () => {
   const place = (id: string, lat: number, extra: Partial<Place> = {}): Place => ({
     id, name: id, lat, lng: 46.68, rating: 4.4, reviews: 200, priceLevel: 2, openNow: true, ...extra,
   });
   const plan = (text: string, found: Record<string, Place[]>) => {
     const groups = groupItems(items(text));
-    const options = Object.fromEntries(groups.map((g) => [g.key, buildOptions(g, found[g.cat] ?? [], origin, 7, catalog, TODAY, 4)]));
+    const options = Object.fromEntries(groups.map((g) => [g.key, buildOptions(g, found[g.cat] ?? [], origin, 7, 7, catalog, TODAY, 4)]));
     const matrix = roughMatrix(origin, matrixNodes(options));
     return { groups, options, result: optimize({ groups, options, matrix, priority: "balanced", favIds: [] }) };
   };
@@ -125,6 +164,58 @@ describe("real places", () => {
   it("puts the supermarket last and still plans when a category has nothing nearby", () => {
     const { result } = plan("حليب وهدية وكوفي", { supermarket: [place("market", 24.834)], gift: [place("gift", 24.85)] });
     expect(result.stops.map((s) => s.name)).toEqual(["gift", "market"]);
+  });
+
+  it("searches by the item itself, a named shop by its name, and groceries by store type", () => {
+    const group = (over: Partial<ReturnType<typeof groupItems>[number]>) => ({
+      key: "k", cat: "bakery" as const, labels: ["دونات"], productIds: [null], brand: null, maxPrice: null, placeHint: null, ...over,
+    });
+    expect(searchQuery(group({}))).toBe("دونات");
+    expect(searchQuery(group({ cat: "clothes", labels: ["ثوب"], search: "ملابس رجالية" }))).toBe("ملابس رجالية");
+    expect(searchQuery(group({ cat: "coffee", labels: ["قهوة"], brand: "دنكن" }))).toBe("دنكن");
+    expect(searchQuery(group({ cat: "supermarket", labels: ["حليب"], search: "حليب" }))).toBe("سوبرماركت");
+    expect(searchQuery(group({ cat: "watches", labels: ["ساعة"], search: "ساعات", placeHint: "جدة" }))).toBe("ساعات في جدة");
+  });
+
+  it("looks near first and widens 7 → 15 → 30 → 50 km only when nothing open is in reach", () => {
+    expect(reachTiers(7)).toEqual([7, 15, 30, 50]);
+    expect(reachTiers(20)).toEqual([20, 30, 50]);
+    const far = place("far", 24.833 + 18 / 111); // about 18 km north
+    expect(hasOpenWithin([far], origin, 15)).toBe(false);
+    expect(hasOpenWithin([far], origin, 30)).toBe(true);
+    expect(hasOpenWithin([place("shut", 24.84, { openNow: false })], origin, 7)).toBe(false);
+  });
+
+  it("plans a far place when it is the only one, with a soft note on that stop", () => {
+    const groups = groupItems(items("هدية"));
+    const g = groups[0]!;
+    const options = { [g.key]: buildOptions(g, [place("far", 24.833 + 18 / 111)], origin, 7, 30, catalog, TODAY, 4) };
+    const result = optimize({ groups, options, matrix: roughMatrix(origin, matrixNodes(options)), priority: "balanced", favIds: [] });
+    expect(result.missing).toEqual([]);
+    expect(result.stops[0]?.name).toBe("far");
+    expect(result.stops[0]?.note).toContain("بعيد شوي");
+    expect(result.totalMin).toBeGreaterThan(20);
+  });
+
+  it("uses one place for two items when the search found it for both", () => {
+    const groups = groupItems([
+      { id: "1", cat: "coffee", label: "قهوة", productId: null },
+      { id: "2", cat: "bakery", label: "دونات", productId: null },
+    ]);
+    const [coffee, bakery] = groups;
+    const both = place("dunkin", 24.86);
+    const cafes = [1, 2, 3, 4, 5].map((i) => place(`cafe${i}`, 24.833 + i * 0.002));
+    const bakeries = [1, 2, 3, 4, 5].map((i) => place(`bakery${i}`, 24.833 - i * 0.002));
+    const all = {
+      [coffee!.key]: candidates(coffee!, [...cafes, both], origin, 7, 7, catalog, TODAY),
+      [bakery!.key]: candidates(bakery!, [...bakeries, both], origin, 7, 7, catalog, TODAY),
+    };
+    const options = shortlistAll(groups, all, 3);
+    expect(options[coffee!.key]!.map((o) => o.id)).toContain("dunkin");
+    expect(options[bakery!.key]!.map((o) => o.id)).toContain("dunkin");
+    expect(options[coffee!.key]!.length).toBeLessThanOrEqual(3);
+    const shared = options[coffee!.key]!.find((o) => o.id === "dunkin")!;
+    expect(optionTag(shared, options[coffee!.key]!, { groups, options }, coffee!.key)).toBe("يغطي قهوة ودونات");
   });
 
   it("opens the whole trip in Google Maps with the stops as waypoints", () => {

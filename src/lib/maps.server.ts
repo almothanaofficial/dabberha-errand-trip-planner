@@ -1,6 +1,7 @@
 // Google Maps Platform calls, server only. Every call goes through the Lovable connector gateway.
 import type { LatLng } from "./planner";
-import type { Place } from "./route-plan";
+import { hasOpenWithin, type NearPlace, type Place } from "./route-plan";
+import { distanceKm } from "./planner";
 
 const GATEWAY = "https://connector-gateway.lovable.dev/google_maps";
 
@@ -74,6 +75,76 @@ export async function searchPlaces(query: string, center: LatLng, radiusKm: numb
       reviews: p.userRatingCount ?? 0,
       priceLevel: p.priceLevel ? (PRICE_LEVEL[p.priceLevel] ?? null) : null,
       openNow: p.currentOpeningHours?.openNow ?? null,
+    });
+  }
+  return out;
+}
+
+/**
+ * Searches near the start first and widens only when nothing open is in reach: each wider search runs
+ * only if what was already found has nothing inside that distance. `anywhere` keeps every result (a named shop or area).
+ */
+export async function searchWidening(query: string, center: LatLng, tiers: number[], anywhere: boolean): Promise<{ places: Place[]; reachKm: number }> {
+  const first = tiers[0] ?? 7;
+  let pool = await searchPlaces(query, center, first);
+  if (anywhere) return { places: pool, reachKm: first };
+  for (const km of tiers) {
+    if (km !== first && !hasOpenWithin(pool, center, km)) {
+      const more = await searchPlaces(query, center, km);
+      pool = [...pool, ...more.filter((m) => !pool.some((p) => p.id === m.id))];
+    }
+    if (hasOpenWithin(pool, center, km)) return { places: pool.filter((p) => distanceKm(center, p) <= km), reachKm: km };
+  }
+  return { places: [], reachKm: tiers[tiers.length - 1] ?? first };
+}
+
+interface RawPeriod {
+  open?: { day?: number; hour?: number; minute?: number };
+  close?: { day?: number; hour?: number; minute?: number };
+}
+const WEEK = 7 * 24 * 60;
+const weekMinute = (t: { day?: number; hour?: number; minute?: number }) => (t.day ?? 0) * 1440 + (t.hour ?? 0) * 60 + (t.minute ?? 0);
+
+/** Google's opening periods as [from, to) minutes since Sunday 00:00. A period with no closing time means always open. */
+function weekHours(periods: RawPeriod[] | undefined): [number, number][] | null {
+  if (!periods || periods.length === 0) return null;
+  return periods.flatMap((p): [number, number][] => {
+    if (!p.open) return [];
+    if (!p.close) return [[0, WEEK]];
+    const from = weekMinute(p.open);
+    const to = weekMinute(p.close);
+    return [[from, to > from ? to : to + WEEK]];
+  });
+}
+
+const NEAR_TYPES: Record<string, NearPlace["cat"]> = {
+  cafe: "coffee", coffee_shop: "coffee", supermarket: "supermarket", grocery_store: "supermarket", pharmacy: "pharmacy", drugstore: "pharmacy", bakery: "bakery",
+};
+
+/** One Nearby Search around a point: the closest cafés, supermarkets, pharmacies and bakeries. */
+export async function nearbyEveryday(center: LatLng, radiusKm: number): Promise<NearPlace[]> {
+  const data = (await call("/places/v1/places:searchNearby", {
+    method: "POST",
+    mask: "places.id,places.displayName,places.location,places.rating,places.userRatingCount,places.regularOpeningHours.periods,places.primaryType,places.types,places.businessStatus",
+    body: {
+      includedTypes: ["cafe", "supermarket", "pharmacy", "bakery"],
+      maxResultCount: 20,
+      rankPreference: "DISTANCE",
+      languageCode: "ar",
+      regionCode: "SA",
+      locationRestriction: { circle: { center: point(center), radius: Math.round(radiusKm * 1000) } },
+    },
+  })) as { places?: (RawPlace & { primaryType?: string; types?: string[]; regularOpeningHours?: { periods?: RawPeriod[] } })[] };
+  const out: NearPlace[] = [];
+  for (const p of data.places ?? []) {
+    const lat = p.location?.latitude;
+    const lng = p.location?.longitude;
+    const cat = [p.primaryType ?? "", ...(p.types ?? [])].map((t) => NEAR_TYPES[t]).find(Boolean);
+    if (!p.id || !p.displayName?.text || lat === undefined || lng === undefined || !cat) continue;
+    if (p.businessStatus === "CLOSED_PERMANENTLY") continue;
+    out.push({
+      id: p.id, name: p.displayName.text, lat, lng, cat, rating: p.rating ?? null, reviews: p.userRatingCount ?? 0,
+      hours: weekHours(p.regularOpeningHours?.periods), km: Math.round(distanceKm(center, { lat, lng }) * 10) / 10,
     });
   }
   return out;

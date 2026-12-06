@@ -1,11 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { Heart, Home, Pencil } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
-import { Btn, Card, CatIcon, Chip, Sheet } from "@/components/app/ui";
+import { Btn, btnClass, Card, CatIcon, Chip, EmptyCard, Sheet } from "@/components/app/ui";
 import { supabase } from "@/integrations/supabase/client";
 import { favoritesQuery, profileQuery, removeFavorite, updateHome, useRun } from "@/lib/db";
 import { num } from "@/lib/format";
@@ -59,7 +59,7 @@ function Account() {
         <div className="mt-2 flex items-center gap-3">
           <Home className="size-5 shrink-0" aria-hidden />
           <div className="min-w-0 flex-1">
-            <div className="truncate font-bold">البيت · {profile?.home_label}</div>
+            <div className="truncate font-bold">{profile?.home_label ? `البيت · ${profile.home_label}` : "ما حدّدت موقع بيتك"}</div>
             <div className="text-xs text-muted-foreground">تبدأ منه رحلاتك وترجع له</div>
           </div>
           <Chip
@@ -79,7 +79,11 @@ function Account() {
           <span className="text-xs text-muted-foreground">{num(favs.length)} محلات</span>
         </div>
         {favs.length === 0 ? (
-          <p className="py-4 text-sm text-muted-foreground">ما عندك محلات مفضلة للحين.</p>
+          <EmptyCard Icon={Heart} title="ما عندك محلات مفضلة للحين" text="اضغط القلب على أي محطة في خطتك ونحفظها لك هنا.">
+            <Link to="/new" className={btnClass("secondary", "h-11 w-auto px-6 text-[15px] font-medium")}>
+              دبّر مشوار
+            </Link>
+          </EmptyCard>
         ) : (
           <ul className="mt-1 divide-y divide-card-border">
             {favs.map((f) => (

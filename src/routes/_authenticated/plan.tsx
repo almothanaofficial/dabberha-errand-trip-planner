@@ -4,7 +4,7 @@ import { ArrowLeft, Heart, Map as MapIcon, Navigation, Pencil, RefreshCw, Star, 
 import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
-import { MapArt, routeGeometry } from "@/components/app/map-art";
+import { TripMap } from "@/components/app/trip-map";
 import { Btn, btnClass, Card, CatIcon, Chip, DemoBadge, EmptyState, Loading, Sheet } from "@/components/app/ui";
 import {
   addFavorite,
@@ -23,7 +23,7 @@ import {
 } from "@/lib/db";
 import { dur, durSpoken, minutesWord, num, sar, stopsWord, toAr } from "@/lib/format";
 import { asCat, CATS, checkPlan, normalize, type Group, type LatLng, type Priority } from "@/lib/planner";
-import { factWhy, optimize, stopFacts, tripMapsUrl, type PlanResult, type SavedPlan } from "@/lib/route-plan";
+import { factWhy, fromStart, optimize, optionTag, stopFacts, tripMapsUrl, type PlanResult, type SavedPlan } from "@/lib/route-plan";
 import { seo } from "@/lib/seo";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app-store";
@@ -125,7 +125,6 @@ function PlanScreen() {
   const favIds = favs.map((f) => f.place_id);
   const check = checkPlan(trip.est_cost_sar, trip.total_minutes, trip.budget_sar, trip.time_min);
   const origin = originOf(trip);
-  const map = routeGeometry(origin, stops, plan?.legs ?? null, { w: 400, h: 270, pad: { top: 44, right: 40, bottom: 34, left: 40 } });
   const saved = [
     trip.saved_min > 0 ? minutesWord(trip.saved_min) : "",
     trip.saved_sar > 0 ? sar(trip.saved_sar) : "",
@@ -135,10 +134,9 @@ function PlanScreen() {
     if (!plan) return false;
     return run(() => applyPlan(trip.id, result, { ...plan, groups, legs: null }, patch));
   };
-  const replanFresh = (radiusKm?: number) => {
+  const replanFresh = () => {
     if (!catalog) return;
     app.loadFromTrip(trip, catalog.products);
-    if (radiusKm) app.setRadiusKm(radiusKm);
     navigate({ to: "/planning" });
   };
   const tryCheaper = async () => {
@@ -194,21 +192,13 @@ function PlanScreen() {
       )}
       {check.overTime && (
         <Note actions={plan && <NoteAction onClick={() => setSuggesting(true)}>شوف اقتراحات</NoteAction>}>
-          تنبيه: رحلتك المتوقعة {durSpoken(trip.total_minutes)} وأنت حاط {durSpoken(trip.time_min)}
+          تنبيه: الرحلة المتوقعة {dur(trip.total_minutes)} وأنت حاط {durSpoken(trip.time_min)}
         </Note>
       )}
       {plan?.matrix.approx && <Note>ما قدرنا نجيب وقت الطريق الفعلي هالمرة، فالمسافات والدقائق هنا تقريبية.</Note>}
       {missing.map((g) => (
-        <Note
-          key={g.key}
-          actions={
-            <>
-              {plan && plan.radiusKm < 50 && <NoteAction onClick={() => replanFresh(Math.min(50, plan.radiusKm * 2))}>كبّر المسافة</NoteAction>}
-              <NoteAction onClick={() => forget(g)}>احذف المحطة</NoteAction>
-            </>
-          }
-        >
-          ما لقينا {g.brand ?? CATS[g.cat].group} قريبة منك ومفتوحة الحين ({g.labels.join("، ")})
+        <Note key={g.key} actions={<NoteAction onClick={() => forget(g)}>احذف المحطة</NoteAction>}>
+          ما لقينا {g.labels.join("، ") || g.brand || CATS[g.cat].short}
         </Note>
       ))}
 
@@ -299,7 +289,7 @@ function PlanScreen() {
         <RefreshCw className="size-4" aria-hidden /> خلّنا نرتّبها من جديد
       </Chip>
 
-      {map.points.length > 1 && <MapArt h={270} points={map.points} legs={map.legs} className="mt-4 rounded-[24px]" />}
+      {stops.length > 0 && <TripMap trip={trip} className="mt-4 h-[300px] shrink-0 rounded-[24px]" />}
 
       <div className="sticky bottom-0 z-10 -mx-5 mt-auto space-y-3 bg-linear-to-t from-background from-80% to-transparent px-5 pb-5 pt-6">
         {stops.length > 0 && (
@@ -361,12 +351,15 @@ function EditSheet({
   const groups = groupsOf(plan, stop);
   const main = groups[0];
   const isFav = (id: string) => favIds.includes(id);
-  // Hearted places first, then the nearest.
-  const options = [...(main ? (plan.options[main.key] ?? []) : [])].sort((a, b) => Number(isFav(b.id)) - Number(isFav(a.id)) || a.km - b.km);
+  // Up to five real alternatives from what the search found: hearted places first, then the nearest.
+  const found = main ? (plan.options[main.key] ?? []) : [];
+  const options = [...found].sort((a, b) => Number(isFav(b.id)) - Number(isFav(a.id)) || a.km - b.km).slice(0, 5);
+  const current = found.find((o) => o.id === stop.place_id);
+  if (current && !options.includes(current)) options[options.length - 1] = current;
 
   const confirm = async () => {
     const name = normalize(custom);
-    const chosen = name ? options.find((o) => normalize(o.name).includes(name)) : options.find((o) => o.id === picked);
+    const chosen = name ? found.find((o) => normalize(o.name).includes(name)) : found.find((o) => o.id === picked);
     if (name && !chosen) {
       toast("ما لقيناه ضمن الأماكن القريبة. اكتب اسمه في طلبك ورتّبها من جديد");
       return;
@@ -395,11 +388,13 @@ function EditSheet({
       open
       onOpenChange={(o) => !o && onClose()}
       title={`بدّل محطة ${CATS[asCat(stop.category)].short}`}
-      description="مفضلتك أول، وبعدها أماكن قريبة منك لقيناها في قوقل ماب."
+      description="مفضلتك أول، وبعدها أماكن حقيقية لقيناها لك في قوقل ماب."
     >
       <div role="radiogroup" aria-label="المحلات المتاحة" className="space-y-2">
         {options.map((o) => {
           const on = !custom.trim() && picked === o.id;
+          const drive = fromStart(plan.matrix, o.id);
+          const tag = main ? optionTag(o, options, plan, main.key) : null;
           return (
             <button
               key={o.id}
@@ -421,10 +416,17 @@ function EditSheet({
                   {o.name}
                   {o.id === stop.place_id && " · الحالي"}
                 </span>
-                <span className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                  {sar(o.cost)} تقريبًا · {num(Math.round(o.km * 10) / 10)} كم منك
-                  {o.rating != null && ` · تقييم ${num(o.rating)}`}
+                <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                  {o.rating != null && (
+                    <span>
+                      <Star className="inline size-3 -translate-y-px" fill="currentColor" aria-label="التقييم" /> {num(o.rating)}
+                    </span>
+                  )}
+                  <span>{num(drive?.km ?? Math.round(o.km * 10) / 10)} كم</span>
+                  {drive && <span>{minutesWord(drive.min)} طريق</span>}
+                  <span>{sar(o.cost)} تقريبًا</span>
                   {isFav(o.id) && <span className="rounded-full bg-lime-light px-2 py-0.5 font-bold text-foreground">♥ من مفضلتك</span>}
+                  {tag && <span className="rounded-full bg-soft px-2 py-0.5 font-bold text-foreground">{tag}</span>}
                 </span>
               </span>
             </button>

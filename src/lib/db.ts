@@ -98,13 +98,16 @@ export const expensesQuery = queryOptions({
     list(await supabase.from("expenses").select("*").order("spent_at", { ascending: false }).limit(1000)),
 });
 
+const SAVED_KEYS = ["profile", "trip", "favorites", "postponed", "expenses"];
+
 /** Runs a write, then refreshes what the screens show. Returns false (with a message) when it fails. */
 export function useRun() {
   const qc = useQueryClient();
   return async (fn: () => Promise<unknown>) => {
     try {
       await fn();
-      await qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "catalog" });
+      // Only what lives in the database is refreshed; Maps and AI answers stay cached for the session.
+      await qc.invalidateQueries({ predicate: (q) => SAVED_KEYS.includes(String(q.queryKey[0])) });
       return true;
     } catch (error) {
       console.error(error);

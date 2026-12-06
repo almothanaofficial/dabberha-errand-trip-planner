@@ -3,9 +3,9 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Check, LogOut, Map as MapIcon, Navigation } from "lucide-react";
 import { toast } from "sonner";
 
-import { MapArt, routeGeometry } from "@/components/app/map-art";
+import { TripMap } from "@/components/app/trip-map";
 import { Btn, btnClass, EmptyState, IconBtn, Loading } from "@/components/app/ui";
-import { arriveAt, currentTripQuery, planOf, useRun } from "@/lib/db";
+import { arriveAt, currentTripQuery, useRun } from "@/lib/db";
 import { minutesWord, num, sar, toAr } from "@/lib/format";
 import { asCat, CATS } from "@/lib/planner";
 import { stopMapsUrl } from "@/lib/route-plan";
@@ -29,8 +29,6 @@ function Drive() {
   const index = Math.min(trip.current_step, stops.length - 1);
   const stop = stops[index];
   if (!stop) return null;
-  const origin = trip.origin_lat !== null && trip.origin_lng !== null ? { lat: trip.origin_lat, lng: trip.origin_lng } : null;
-  const map = routeGeometry(origin, stops, planOf(trip)?.legs ?? null, { w: 400, h: 860, pad: { top: 130, right: 70, bottom: 440, left: 70 } });
   const last = index === stops.length - 1;
 
   const leave = () => {
@@ -40,7 +38,7 @@ function Drive() {
 
   return (
     <main className="relative flex h-dvh flex-col overflow-hidden bg-map">
-      <MapArt h={860} points={map.points} legs={map.legs} solidUntil={index + 1} active={index + 1} fill className="absolute inset-0" />
+      <TripMap trip={trip} step={index} className="absolute inset-0" padding={{ top: 120, right: 50, bottom: 400, left: 50 }} />
 
       <div className="relative z-10 m-4 flex items-center gap-3 rounded-[22px] bg-card p-3 shadow-float">
         <span className="grid size-11 shrink-0 place-items-center rounded-[14px] bg-lime-light">
